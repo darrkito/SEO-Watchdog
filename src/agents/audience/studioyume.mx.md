@@ -98,3 +98,9 @@ Solo existe un rival NFC mexicano relevante en la lista. Qué hace, para decidir
 - **Lo que ofrecen y Yume no** (no prometer): panel de analíticas, alertas de reseñas negativas, multi-link y tarjetas de presentación NFC, banner de mostrador, placa para Instagram/Facebook/TripAdvisor. Si el lector las pide, ser honesto y ofrecer la placa de reseñas.
 - **Sus cifras ("+500", "+1900 negocios", "4.8") no están verificadas** y son inconsistentes entre páginas: no compararse con ellas ni repetirlas.
 - Posiciona en Mercado Libre además de su sitio: el comprador mexicano compra NFC ahí. Un post nunca debe mencionar Mercado Libre como competidor, pero sí puede responder "¿por qué no comprar la más barata genérica?" (probar antes, enlace correcto, QR respaldo, quién la configura).
+
+## Reglas de venta (dueño, 28 nov 2026; no contradecirlas)
+- Pedidos de evento: pedir con al menos 3 a 4 semanas de anticipación. Los 3-5 días hábiles son solo la producción después de aprobar la prueba. No recomendar plazos menores para un evento.
+- Pedidos por WhatsApp: la producción empieza con un anticipo del 50%. La compra en línea cobra el total.
+- Defectos de fábrica: solo cambio, sin reembolso. Avisar dentro de las 48 horas de la entrega con fotos o video y enviar el artículo de regreso (el cliente paga el envío).
+- Sí hacemos números de mesa.
