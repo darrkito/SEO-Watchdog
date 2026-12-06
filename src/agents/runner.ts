@@ -48,7 +48,7 @@ export function claudeEnv(o: { tools: string[] }, src: NodeJS.ProcessEnv = proce
   return { ...cleanEnv(src), ...(o.tools.length === 0 && src.AGENT_CACHE !== '1' ? { DISABLE_PROMPT_CACHING: '1' } : {}) };
 }
 
-export function retryTransient<T>(fn: () => T, tries = 5, sleepMs = 15_000): T {
+export function retryTransient<T>(fn: () => T, tries = 20, sleepMs = 15_000): T {
   for (let attempt = 1; ; attempt++) {
     try { return fn(); }
     catch (e) {
