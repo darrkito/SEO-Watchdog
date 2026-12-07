@@ -2,7 +2,7 @@ import { systemPrompt, EFFORT, MODEL, type Role } from './templates/roles.ts';
 import type { Stage } from './jobs.ts';
 // The fleet. Each agent = deterministic prep (SQL/git) + one `claude -p` call on the subscription + deterministic checks.
 // Nothing here pushes to production without passing typecheck, a path allowlist, and (unless autonomy=auto and low risk) a human approval.
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -75,6 +75,31 @@ export function nextFreeDate(db: DatabaseSync, siteId: number, from = mxNow().da
 
 const sh = (cwd: string, cmd: string, args: string[], timeout = 600_000) => execFileSync(cmd, args, { cwd, encoding: 'utf8', timeout, maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
 export const git = (cwd: string, ...a: string[]) => sh(cwd, 'git', a);
+/** Drops from the fix commit at HEAD every file that would conflict with a post draft still waiting to be published. Returns the dropped files. */
+export function holdBackDraftConflicts(db: DatabaseSync, siteId: number, cfg: AgentSite): string[] {
+  const wt = cfg.worktree;
+  const mine = new Set(git(wt, 'diff', '--no-renames', '--name-only', '-z', 'HEAD~1', 'HEAD').split('\0').filter(Boolean));
+  const held = new Set<string>();
+  const drafts = db.prepare("SELECT payload_json FROM approvals WHERE site_id = ? AND kind = 'post' AND status IN ('pending','approved')").all(siteId) as { payload_json: string }[];
+  for (const draft of drafts) {
+    let branch: unknown;
+    try { branch = JSON.parse(draft.payload_json).branch; } catch { continue; }
+    if (typeof branch !== 'string' || !branch || branch.startsWith('-')) continue;
+    const result = spawnSync('git', ['merge-tree', '--write-tree', '--name-only', '-z', 'HEAD', branch], { cwd: wt, encoding: 'utf8', maxBuffer: 64 << 20 });
+    if (result.status !== 1) continue;
+    const fields = result.stdout.split('\0');
+    for (let i = 1; i < fields.length && fields[i]; i++) if (mine.has(fields[i]) && !pathAllowed(cfg.derivedPaths ?? [], fields[i])) held.add(fields[i]);
+  }
+  if (!held.size) return [];
+  for (const file of held) {
+    const exists = spawnSync('git', ['cat-file', '-e', `HEAD~1:${file}`], { cwd: wt }).status === 0;
+    if (exists) git(wt, 'restore', '--source=HEAD~1', '--staged', '--worktree', '--', file);
+    else git(wt, 'rm', '-f', '--', file);
+  }
+  if (git(wt, 'diff', '--cached', '--name-only', '-z', 'HEAD~1')) git(wt, 'commit', '--amend', '--no-edit');
+  else git(wt, 'reset', '--hard', 'HEAD~1');
+  return [...held];
+}
 /** Posts are pushed when approved, not on `publishAt`: rewrite the scheduled (future) date to today in the date fields the draft added, so nothing goes live dated in the future. Returns how many lines changed. */
 export function clampFutureDates(wt: string, base: string, publishAt: string | undefined, today = mxNow().date): number {
   if (!publishAt || !/^\d{4}-\d{2}-\d{2}$/.test(publishAt) || publishAt <= today) return 0;
@@ -755,11 +780,15 @@ Responde SOLO con JSON: {"fixed":[ids],"skipped":[{"id":n,"reason":"..."}]}`,
   if (forbidden.length || err || lint.length) { git(wt, 'reset', '--hard'); throw new Error(`fix rejected by checks: ${[...forbidden.map((f) => `forbidden ${f}`), err ? `typecheck ${err.slice(0, 200)}` : '', ...lint].filter(Boolean).join('; ')}`); }
   const meta = (() => { try { return extractJson<{ fixed?: number[]; skipped?: unknown[] }>(text); } catch { return {} as { fixed?: number[]; skipped?: unknown[] }; } })();
   commit(wt, `seo(fix): ${meta.fixed?.length ?? files.length} watchdog findings\n\nFindings: ${(meta.fixed ?? []).join(', ')}`);
-  const low = files.every((f) => pathAllowed(cfg.lowRiskPaths, f));
-  if (autonomy === 'auto' && low) { pushAndVerify(cfg, []); void deployAfterPush(cfg); return `pushed ${files.length} low-risk files (${(meta.fixed ?? []).length} findings)`; }
-  const id = approvalFor(c, 'fix', `Fix ${meta.fixed?.length ?? files.length} findings (${files.length} files${low ? '' : ', touches code outside content'})`, { branch, files, fixed: meta.fixed ?? [], skipped: meta.skipped ?? [], urls: [] }, diff);
-  await sendAlert(`🔧 Lote de correcciones listo para aprobar (#${id}, ${files.length} archivos). Revisa en el dashboard: /agents`);
-  return `fix batch approval #${id}: ${files.length} files`;
+  const held = holdBackDraftConflicts(c.db, c.site.id, cfg);
+  if (files.every((f) => held.includes(f))) return `no changes: held back, a draft is waiting on ${held.join(', ')}`;
+  const remaining = files.filter((f) => !held.includes(f)), fixed = held.length ? [] : meta.fixed ?? [];
+  const heldNote = held.length ? ` (held back for a waiting draft: ${held.join(', ')})` : '';
+  const low = remaining.every((f) => pathAllowed(cfg.lowRiskPaths, f));
+  if (autonomy === 'auto' && low) { pushAndVerify(cfg, []); void deployAfterPush(cfg); return `pushed ${remaining.length} low-risk files (${fixed.length} findings)${heldNote}`; }
+  const id = approvalFor(c, 'fix', `Fix ${held.length ? remaining.length : meta.fixed?.length ?? remaining.length} findings (${remaining.length} files${low ? '' : ', touches code outside content'})`, { branch, files: remaining, fixed, skipped: meta.skipped ?? [], urls: [], ...(held.length ? { held } : {}) }, held.length ? git(wt, 'diff', 'HEAD~1', 'HEAD') : diff);
+  await sendAlert(`🔧 Lote de correcciones listo para aprobar (#${id}, ${remaining.length} archivos). Revisa en el dashboard: /agents`);
+  return `fix batch approval #${id}: ${remaining.length} files${heldNote}`;
 };
 
 // ---------- publish ----------
@@ -976,6 +1005,14 @@ export async function publish(db: DatabaseSync, approvalId: number): Promise<str
   try {
     if (!cfg) throw new Error('no agent config for this site');
     git(cfg.worktree, 'checkout', p.branch);
+    if (a.kind === 'fix') {
+      const before = git(cfg.worktree, 'rev-parse', 'HEAD').trim();
+      const held = holdBackDraftConflicts(db, a.site_id, cfg);
+      if (held.length) {
+        console.log(`[publish #${a.id}] held back for a waiting draft: ${held.join(', ')}`);
+        if (git(cfg.worktree, 'rev-parse', 'HEAD').trim() === git(cfg.worktree, 'rev-parse', `${before}~1`).trim()) throw new Error(`held back: a draft is waiting on ${held.join(', ')}; publish or reject it first, then run the fix again`);
+      }
+    }
     const clamped = clampFutureDates(cfg.worktree, `${cfg.remote}/main`, p.publishAt); if (clamped) console.log(`[publish #${a.id}] ${clamped} future date line(s) set to today`);
     pushAndVerify(cfg, p.urls, a.kind === 'post' ? { slug: p.slug, improve: a.title.startsWith('Improve:'), merge: a.title.startsWith('Improve:') || a.title.startsWith('Update:') ? p.slug : null } : undefined);
     console.log(`[publish #${a.id}] pushed; confirming the deploy in the background`);
