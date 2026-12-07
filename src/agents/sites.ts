@@ -2,7 +2,7 @@
 import type { AnswerMode } from './accept.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { dizaynContract, dizaynEsSlug, dizaynPostEdit, dizaynValidate, luvoryPostEdit, luvoryValidate, vexonPostEdit, vexonValidate, type PostOpts } from './hooks.ts';
+import { blockchainsPostEdit, blockchainsValidate, esSlugOf, dizaynContract, dizaynEsSlug, dizaynPostEdit, dizaynValidate, luvoryPostEdit, luvoryValidate, vexonPostEdit, vexonValidate, type PostOpts } from './hooks.ts';
 
 /** What a post brief is asked to do. `merge` is the existing slug being extended or improved. */
 export type BriefOpts = { kind: 'new' | 'merge' | 'improve'; title: string; slug: string; query: string; why: string; merge: string | null; publishAt: string };
@@ -81,6 +81,12 @@ export const luvoryPosts = (repo: string) => {
 export const mdxPosts = (repo: string) => {
   const dir = join(repo, 'src/content/blog');
   return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.mdx')).map((f) => ({ slug: f.replace(/\.mdx$/, ''), title: (readFileSync(join(dir, f), 'utf8').match(/^title:\s*'(.+)'\s*$/m)?.[1] ?? '').replace(/''/g, "'") })) : [];
+};
+
+/** Blockchains.Click: English MDX posts with double-quoted titles. */
+export const blockchainsPosts = (repo: string) => {
+  const dir = join(repo, 'content/blog');
+  return existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.mdx')).map(f => ({ slug: f.replace(/\.mdx$/, ''), title: (readFileSync(join(dir, f), 'utf8').match(/^title:\s*"((?:\\.|[^"\\])*)"\s*$/m)?.[1] ?? '').replace(/\\"/g, '"') })) : [];
 };
 
 /** Dizayn MX: content/blog.ts, each post is `    slug: "..."` with its Spanish title at `      title: "..."` inside the `es` block. */
@@ -327,4 +333,27 @@ El sitemap y llms.txt se arman solos desde el contenido.`,
 - Enlaces internos con rutas canónicas en español (/servicios/seo, /portafolio/lemus-weddings, /blog/...); nunca hrefs que empiecen con /en/.
 - Si el tema se parece a un post existente, amplíalo en lugar de crear uno que compita.
 - Solo edita content/blog.ts y EN_SLUG_MAP en lib/routes.ts.`,
+};
+
+AGENT_SITES['blockchains.click'] = {
+  short: 'blockchains', label: 'Blockchains.Click (blockchains.click)', capabilities: ['crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'en', segments: false,
+  listPosts: blockchainsPosts,
+  postFiles: slug => { const es = esSlugOf(AGENT_SITES['blockchains.click'].worktree, slug); return [`content/blog/${slug}.mdx`, ...(es ? [`content/blog-es/${es}.mdx`] : [])]; },
+  wholeFile: true, answerMode: 'markdown', guideFiles: [], factFiles: ['lib/fees.ts', 'lib/content/swapPairs.ts'],
+  repo: '/home/darrkito/SwapperBetweenChains', worktree: '/home/darrkito/blockchains-agent-wt', remote: 'origin', liveBase: 'https://blockchains.click', indexnowKey: 'public/51ca5274bb9f9421ef6de205192a233b.txt',
+  blogUrl: slug => { const es = esSlugOf(AGENT_SITES['blockchains.click'].worktree, slug); return [...(es ? [`https://blockchains.click/es/blog/${es}`] : []), `https://blockchains.click/blog/${slug}`]; },
+  typecheck: ['node_modules/.bin/tsc', '--noEmit', '-p', '.'],
+  orderPaths: ['content/blog/*', 'content/blog-es/*', 'lib/content/blogEsMap.ts'], derivedPaths: ['public/llms.txt'], unionPaths: ['lib/content/blogEsMap.ts', 'public/llms.txt'], contentPaths: ['content/blog/*', 'content/blog-es/*', 'lib/content/blogEsMap.ts', 'public/llms.txt'], lowRiskPaths: [],
+  deployHint: 'Blockchains.Click deploys via GitHub Actions (deploy.yml) on push; if it is not live, check the Actions run.', liveTimeoutMin: 30,
+  postEdit: blockchainsPostEdit, validate: blockchainsValidate,
+  offLimits: ['price prediction', 'price forecast', 'airdrop', 'casino', 'gambling', 'betting', 'pump and dump', 'leverage trading', 'futures signals'],
+  seedKeywords: ['cross chain swap', 'swap solana to ethereum', 'swap bitcoin to sui', 'cross chain swap without bridge', 'buy nft with any chain', 'cross chain nft marketplace', 'sweep dust tokens solana', 'revoke token approvals', 'solana limit orders dca', 'is it safe to bridge crypto'],
+  research: {
+    context: 'Blockchains.Click is a live non-demo dApp: cross-chain token swaps (Jupiter on Solana, Relay.link between chains), cross-chain NFT buying (Solana, EVM, Sui), plus tools (dust sweeper, trigger orders/DCA, portfolio baskets, rebalancer, approval and contract safety checks, payment links). Platform fee 0.25%. You may read the repo (content/blog, lib/content, public/llms.txt) and search the web. Only topics the product really does.',
+    priority: 'At least 5 of 8 topics answer a concrete how-to or safety question of someone about to move tokens between chains and lead to a real page (/swap, /swap/<pair>, /nft, a tool page). Long tail, domain is young. No price predictions, investment advice, or news chasing.',
+  },
+  neverWrite: ['Invented features, chains, fees, volumes, user numbers, audits or partnerships.', 'Price predictions, returns or investment advice.', 'JSX attributes with array/object expressions like data={[...]}: the renderer silently drops them. Use a single-quoted JSON string like existing posts.'],
+  rules: `Write clear plain English for a crypto user. NEVER use em-dashes in new copy. State only features that exist in this repo; fees only from lib/fees.ts. Third-party facts require a primary source actually opened and listed in a "## Sources" section. No investment advice. Do not touch app/, lib/ (except blogEsMap.ts), public/, supabase/, middleware.ts, vercel.json, .github/, or env files.`,
+  writerRules: `Every new post ships EN + ES twins: faithful es-419 translation, same sections and links, with a real translated kebab-case ASCII slug. Title 25-62 characters or add metaTitle <=50; description 80-156 characters; faq with 3+ real Q/A. Each ## opens with a 40-60 word direct answer. Include at least 3 internal links, one to a selling page, and <Callout href="/..." cta="..."> as existing posts do. If the topic overlaps an existing post, extend it.`,
+  postBrief: o => `Topic: "${o.title}"; query: "${o.query}"; why: ${o.why}.\n` + (o.kind === 'improve' ? `Improve existing post "${o.merge}", keeping its slug and date, set updatedDate to ${o.publishAt}, and fix exactly the stated reasons. Apply the same change to its ES twin if it has one.` : o.kind === 'merge' ? `Extend existing post "${o.merge}" and its ES twin, set updatedDate to ${o.publishAt}, and create no new post.` : `Create content/blog/${o.slug}.mdx with date ${o.publishAt}, content/blog-es/<es-slug>.mdx, and add   "<es-slug>": "${o.slug}", to ES_TO_EN_BLOG_SLUG. llms.txt is updated by code.`),
 };

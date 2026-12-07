@@ -30,8 +30,7 @@ function findRange(wt: string, files: string[], slug: string, lang: PostRange['l
 export function locatePost(cfg: Pick<AgentSite, 'postFiles' | 'wholeFile' | 'twin'>, wt: string, slug: string): PostRange[] {
   const files = cfg.postFiles?.(slug) ?? [];
   if (cfg.wholeFile) {
-    const file = files.find((file) => existsSync(join(wt, file)));
-    return file ? [{ file, whole: true, lang: 'primary' }] : [];
+    return files.filter((file) => existsSync(join(wt, file))).map((file, i) => ({ file, whole: true, lang: i === 0 ? 'primary' : 'en' }));
   }
   const primary = findRange(wt, files, slug, 'primary');
   const ranges = primary ? [primary] : [];

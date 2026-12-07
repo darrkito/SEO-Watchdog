@@ -1,7 +1,7 @@
 // Deterministic per-site steps that run after the model edits a post (no LLM): regenerate derived files and check the post is wired in
 // everywhere the site needs it. A failure here is reported back to the writer like a typecheck error, or rejects the draft.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type PostOpts = { slug: string; improve: boolean; merge: string | null };
@@ -114,4 +114,59 @@ export function dizaynContract(wt: string, enSlug: string): string {
 export function dizaynValidate(wt: string, o: PostOpts): string[] {
   try { run(wt, 'python3', [join(DIZAYN, 'check_post.py'), wt, o.merge ?? o.slug, o.improve || o.merge ? 'existing' : 'new']); return []; }
   catch (e) { return String((e as any).stdout ?? (e as Error).message).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12); }
+}
+
+// ---------- Blockchains.Click ----------
+export function esSlugOf(wt: string, enSlug: string): string | null {
+  const src = read(wt, 'lib/content/blogEsMap.ts');
+  const body = src.match(/ES_TO_EN_BLOG_SLUG[^=]*=\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+  for (const m of body.matchAll(/^\s*"([^"\n]+)":\s*"([^"\n]+)",/gm)) if (m[2] === enSlug) return m[1];
+  return null;
+}
+export function blockchainsPostEdit(wt: string, o: PostOpts): void {
+  if (o.improve || o.merge || !existsSync(join(wt, `content/blog/${o.slug}.mdx`))) return;
+  const file = 'public/llms.txt', src = read(wt, file);
+  if (src.includes(`/blog/${o.slug})`)) return;
+  const title = read(wt, `content/blog/${o.slug}.mdx`).match(/^title:\s*"((?:\\.|[^"\\])*)"\s*$/m)?.[1];
+  if (!title) return;
+  const matches = [...src.matchAll(/^- \[.*\]\(https:\/\/blockchains\.click\/blog\/[^\n]*$/gm)];
+  const last = matches.at(-1);
+  if (!last) return;
+  const end = last.index + last[0].length;
+  writeFileSync(join(wt, file), src.slice(0, end) + `\n- [${title.replace(/\\"/g, '"')}](https://blockchains.click/blog/${o.slug})` + src.slice(end));
+}
+const BLOCKCHAINS_CHECK = `
+const fs = require('node:fs');
+const matter = require('gray-matter');
+const { serialize } = require('next-mdx-remote/serialize');
+const keepAlive = setInterval(() => {}, 1000);
+(async () => {
+  try {
+    const parsed = matter(fs.readFileSync(process.argv[1], 'utf8'));
+    const d = parsed.data, errors = [];
+    const desc = typeof d.description === 'string' ? d.description : '';
+    const title = typeof (d.metaTitle ?? d.title) === 'string' ? (d.metaTitle ?? d.title) : '';
+    if (desc.length < 80 || desc.length > 156) errors.push('description is ' + desc.length + ' characters (use 80 to 156)');
+    if (title.length > 62) errors.push('title is ' + title.length + ' characters (maximum 62)');
+    if (process.argv[2] === 'new' && (!Array.isArray(d.faq) || !d.faq.length)) errors.push('frontmatter has no faq');
+    await serialize(parsed.content);
+    fs.writeSync(1, JSON.stringify(errors));
+  } catch (e) { fs.writeSync(1, JSON.stringify(['frontmatter or MDX error: ' + e.message])); }
+  finally { clearInterval(keepAlive); }
+})();`;
+export function blockchainsValidate(wt: string, o: PostOpts): string[] {
+  const slug = o.merge ?? o.slug, en = `content/blog/${slug}.mdx`, esSlug = esSlugOf(wt, slug);
+  const es = esSlug ? `content/blog-es/${esSlug}.mdx` : null, bad: string[] = [];
+  if (!existsSync(join(wt, en))) bad.push(`${en} does not exist`);
+  if (!o.improve && !o.merge && !esSlug) bad.push(`Spanish slug mapping for ${slug} does not exist`);
+  if (es && !existsSync(join(wt, es))) bad.push(`${es} does not exist`);
+  if ((o.improve || o.merge) && es && existsSync(join(wt, en)) && existsSync(join(wt, es))) {
+    const changed = (f: string) => { try { return run(wt, 'git', ['show', `HEAD:${f}`]) !== read(wt, f); } catch { return true; } };
+    if (changed(en) && !changed(es)) bad.push(`${es} must also change when ${en} changes`);
+  }
+  for (const f of [en, es].filter((f): f is string => !!f && existsSync(join(wt, f)))) {
+    try { const output = run(wt, 'node', ['-e', BLOCKCHAINS_CHECK, f, o.improve || o.merge ? 'existing' : 'new']); for (const error of JSON.parse(output)) bad.push(`${f}: ${error}`); }
+    catch (e) { bad.push(`${f}: MDX validation failed: ${(e as Error).message}`); }
+  }
+  return bad;
 }

@@ -56,6 +56,16 @@ export function insertPointsFor(host: string, wt: string, slug: string): InsertP
       }
       return last !== null && unique(content, last) ? last : null;
     }, 'text = TWO <url> blocks (Spanish, then English) copying that block\'s exact format (loc, lastmod, changefreq, priority, the three xhtml:link lines); omit <image:image> when the post has no own image');
+  } else if (host === 'blockchains.click') {
+    points.push({ label: 'new English post', file: `content/blog/${slug}.mdx`, do: 'create', note: 'text = the complete MDX file' });
+    points.push({ label: 'new Spanish post', file: 'content/blog-es/<es-slug-in-spanish>.mdx', do: 'create', note: 'Choose a real translated Spanish kebab-case ASCII slug; text = the complete MDX file.' });
+    add('lib/content/blogEsMap.ts', 'ES_TO_EN_BLOG_SLUG: add the Spanish to English slug pair', content => {
+      const start = content.indexOf('{', content.indexOf('ES_TO_EN_BLOG_SLUG'));
+      const end = content.indexOf('\n}', start);
+      if (start < 0 || end < 0) return null;
+      const anchor = lastLineMatching(content.slice(start + 1, end + 1), /^\s*"[a-z0-9-]+":\s*"[a-z0-9-]+",[ \t]*\n/m);
+      return anchor !== null && unique(content, anchor) ? anchor : null;
+    });
   } else if (host === 'vexonmexico.com.mx') {
     points.push({ label: 'new post file', file: `src/content/blog/${slug}.mdx`, do: 'create', note: 'text = the COMPLETE .mdx file (frontmatter + body)' });
   } else if (host === 'dizaynseo.com') {
