@@ -24,7 +24,15 @@ test('preview serves routes and assets while refusing actions', async (t) => {
   try {
     await new Promise<void>((resolve, reject) => { server.stdout.on('data', () => resolve()); server.stderr.on('data', data => { if (String(data).includes('Error:')) reject(Error(String(data))); }); server.on('exit', c => reject(Error(`server ${c}`))); setTimeout(() => reject(Error('server did not start')), 30000).unref(); });
     const base = `http://127.0.0.1:${port}`;
-    for (const path of ['/', '/sites', '/approve', '/activity', '/settings']) { const r = await fetch(base + path); assert.equal(r.status, 200, path); assert.match(await r.text(), /Preview/); }
+    for (const path of ['/', '/sites', '/approve', '/activity', '/settings', '/site/1?tab=settings', '/site/1?tab=content']) {
+      const r = await fetch(base + path); assert.equal(r.status, 200, path); const html = await r.text(); assert.match(html, /Preview/);
+      // Hidden inputs are not exposed as controls in the accessibility tree.
+      const labels = [...html.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/gi)].map(m => m[0]);
+      for (const control of html.matchAll(/<(?:input|select|textarea)\b[^>]*>/gi)) {
+        const tag = control[0]; if (/type=["']hidden["']/i.test(tag)) continue;
+        assert.ok(/aria-label(?:ledby)?=["'][^"']+["']/i.test(tag) || labels.some(label => label.includes(tag)) || (tag.match(/\bid=["']([^"']+)["']/i) && labels.some(label => label.includes(`for="${tag.match(/\bid=["']([^"']+)["']/i)![1]}"`))), `${path}: unnamed ${tag}`);
+      }
+    }
     for (const id of [1, 2]) for (const tab of ['overview','content','issues','competitors','settings','changes','checks','pages','win']) { const r = await fetch(`${base}/site/${id}?tab=${tab}`); assert.equal(r.status, 200, `${id} ${tab}`); }
     for (const [path, target] of [['/agents?ok=done', '/sites?ok=done'], ['/agents/luvory?ok=done', '/site/1?ok=done'], ['/agents/luvory?topics=all&err=bad', '/site/1?topics=all&err=bad&tab=content']]) { const r = await fetch(base + path, { redirect: 'manual' }); assert.equal(r.status, 303); assert.equal(r.headers.get('location'), target); }
     const post = await fetch(base + '/agents/run', { method: 'POST' }); assert.equal(post.status, 403); assert.match(await post.text(), /preview mode: actions are disabled/);

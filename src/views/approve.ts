@@ -46,7 +46,7 @@ export function approvalCard(db: DatabaseSync, a: any, siteName?: string): Html 
   const newPosts = db && a.kind === 'post' && String(a.title).startsWith('New post:') ? (db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'published' AND title LIKE 'New post:%' AND datetime(decided_at) >= datetime('now', '-7 days')").get(a.site_id) as { n: number }).n : null;
   const all = content.flatMap(x => x.blocks), first: Block[] = [], rest: Block[] = []; let n = 0;
   for (const b of all) { if (n >= 600) rest.push(b); else if (n + b.text.length > 600) { const cut = 600 - n; first.push({ ...b, text: b.text.slice(0, cut) }); rest.push({ ...b, text: b.text.slice(cut) }); } else first.push(b); n += b.text.length; }
-  const render = (blocks: Block[]) => blocks.map(b => b.kind === 'heading' ? h`<h4>${b.text}</h4>` : h`<p>${b.text}</p>`);
+  const render = (blocks: Block[]) => blocks.map(b => b.kind === 'heading' ? h`<h3>${b.text}</h3>` : h`<p>${b.text}</p>`);
   const warnings = db ? draftWarnings(db, a) : [];
   let autoInfo: Html | string = '';
   if (db && autoSettings(db, a.site_id).mode === 'auto') {
@@ -54,7 +54,7 @@ export function approvalCard(db: DatabaseSync, a: any, siteName?: string): Html 
     else { let reasons: string[]; try { reasons = p.autoCancelled ? ['Automatic publishing was cancelled.'] : autoBlockers(db, a, undefined); } catch { reasons = ['This draft could not be checked.']; } const remaining = reasons.filter(reason => !warnings.includes(reason)); if (remaining.length) autoInfo = h`<div class="banner info">Waits for you: ${remaining.join(' ')}</div>`; else if (!warnings.length) autoInfo = h`<div class="banner info">Will be scheduled within a minute.</div>`; }
   }
   const type = a.kind === 'post' ? String(a.title).startsWith('New post:') ? 'New post' : 'Update' : a.kind === 'fix' ? 'Fix' : 'Page';
-  return h`<div class="card" id="approval-${a.id}" style="margin-bottom:12px"><div class="row"><h3>${a.title}</h3><span class="muted small">${siteName ?? cfg?.label ?? ''} · ${type} · ${ago(a.created_at)}</span></div>
+  return h`<div class="card" id="approval-${a.id}" style="margin-bottom:12px"><div class="row"><h2>${a.title}</h2><span class="muted small">${siteName ?? cfg?.label ?? ''} · ${type} · ${ago(a.created_at)}</span></div>
     ${autoInfo}
     ${newPosts !== null ? h`<p class="small muted">${newPosts} new posts published on this site in the last 7 days.</p>` : ''}
     ${warnings.map(w => h`<div class="banner warn">${w}</div>`)}

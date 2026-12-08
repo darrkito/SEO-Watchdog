@@ -29,9 +29,17 @@ test('parses lab and field metrics and hides secrets in errors', async()=>{
 });
 test('answers are neutral, limited, detected and safely rendered', async()=>{
  const {db,site}=setup(); assert.match(answersTab(db,site).__html,/No AI answer checks/); assert.match(sitePage(db,site,'ai',false),/No AI answer checks/); const profile={business_name:'Café Uno',brand_terms:['Café Uno'],city:'Puebla',country:'MX',languages:['es'],keywords:['rent tables','chairs','tents','food','flowers','six']};
- const q=answerQuestions(site,profile); assert.equal(q.length,5); assert(!answerPrompt(site,profile,q[0]).includes('Café Uno')); assert(!answerPrompt(site,profile,q[0]).includes('example.com')); assert(namedAnswer(site,profile,'Try CAFE UNO today',[],[])); assert(!namedAnswer(site,profile,'cafe unowned',[],[])); assert(namedAnswer(site,profile,'',[],['https://example.com/page']));
+ const q=answerQuestions(site,profile); assert.equal(q.length,5); assert.match(answerPrompt(site,profile,q[0]), /in Spanish/); assert(!answerPrompt(site,profile,q[0]).includes('Café Uno')); assert(!answerPrompt(site,profile,q[0]).includes('example.com')); assert(namedAnswer(site,profile,'Try CAFE UNO today',[],[])); assert(!namedAnswer(site,profile,'cafe unowned',[],[])); assert(namedAnswer(site,profile,'',[],['https://example.com/page']));
  const reply=JSON.stringify({answer:'<script>alert(1)</script>',recommended:['Other'],sources:['javascript:alert(1)','https://example.com/a']}); const parsed=parseAnswer(reply); assert.equal(parsed.sources.length,1);
  db.prepare("INSERT INTO site_profiles VALUES(1,?,'user','now')").run(JSON.stringify(profile)); const c:any={db,site}; let calls=0; await checkAnswers(c,async()=>{calls++;return reply;}); assert.equal(calls,5); const html=answersTab(db,site).__html; assert(html.includes('&lt;script&gt;')); assert(!html.includes('javascript:')); assert.match(speedTab(db,site).__html,/No speed checks/); assert.match(sitePage(db,site,'speed',false),/No speed checks/); assert.match(sitePage(db,site,'ai',false),/Do AI answers name you/);
  await assert.rejects(checkAnswers(c,async()=>{throw new LimitError('limit');}), LimitError); db.close();
 });
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
+
+test('speed cards use paths, plain metrics and relative dates', () => {
+ const {db,site}=setup();
+ db.exec("INSERT INTO speed(site_id,url,score,lcp_ms,cls,tbt_ms) VALUES(1,'https://example.com/z',70,3000,0.2,300),(1,'https://example.com/',95,2000,0.05,100)");
+ const html = speedTab(db,site).__html;
+ assert.match(html,/1 of 2 pages good/); assert.ok(html.indexOf('Home page') < html.indexOf('>/z<')); assert.match(html,/Main content appears: 2 s — Good/); assert.doesNotMatch(html,/No comparison/);
+ db.close();
+});

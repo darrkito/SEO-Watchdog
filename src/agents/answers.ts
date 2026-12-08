@@ -19,7 +19,9 @@ export function answerPrompt(site: Site, profile: any, keyword: string): string 
   const forbidden = [profile.business_name, ...(Array.isArray(profile.brand_terms) ? profile.brand_terms : []), ...(Array.isArray(profile.forbidden_terms) ? profile.forbidden_terms : []), new URL(site.url).hostname, domain(site.url)].filter((x): x is string => typeof x === 'string' && !!x);
   const clean = (v: unknown) => typeof v === 'string' && !forbidden.some(x => words(v, x)) ? v.slice(0, 100) : '';
   const lang = clean(Array.isArray(profile.languages) ? profile.languages[0] : '') || AGENT_SITES[new URL(site.url).hostname.replace(/^www\./, '')]?.lang || 'English';
-  return `Answer this neutral customer question in ${lang}, using web search: What are good options for ${keyword} in ${[clean(profile.city), clean(profile.country)].filter(Boolean).join(', ') || 'this area'}? Return only JSON {"answer":"short summary","recommended":["business names"],"sources":["URLs actually used"]}.`;
+  const language = new Intl.DisplayNames(['en'], { type: 'language' });
+  const name = /^[a-z]{2,3}$/i.test(lang) ? language.of(lang.toLowerCase()) ?? lang : lang;
+  return `Answer this neutral customer question in ${name}, using web search: What are good options for ${keyword} in ${[clean(profile.city), clean(profile.country)].filter(Boolean).join(', ') || 'this area'}? Return only JSON {"answer":"short summary","recommended":["business names"],"sources":["URLs actually used"]}.`;
 }
 export function parseAnswer(text: string) {
   const v = extractJson<any>(text.slice(0, 50000));

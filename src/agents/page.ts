@@ -150,7 +150,7 @@ export function siteAgentSections(db: DatabaseSync, site: Site, showAll = false,
   };
   return {
     overview: h`    ${questions.length ? h`<h2 id="questions">Questions for you</h2>` : ''}
-    ${questions.map((q) => h`<div class="card"><b>${q.topic_title}</b><p>${q.question}</p><form method="post" action="/agents/question"><input type="hidden" name="site" value="${id}"><input type="hidden" name="id" value="${q.id}"><textarea name="answer" maxlength="1000"></textarea><div><button class="btn primary" name="action" value="answer">Save answer</button> <button class="btn" name="action" value="drop">No answer, drop it</button></div></form></div>`)}
+    ${questions.map((q) => h`<div class="card"><b>${q.topic_title}</b><p>${q.question}</p><form method="post" action="/agents/question"><input type="hidden" name="site" value="${id}"><input type="hidden" name="id" value="${q.id}"><textarea aria-label="Answer: ${q.question}" name="answer" maxlength="1000"></textarea><div><button class="btn primary" name="action" value="answer">Save answer</button> <button class="btn" name="action" value="drop">No answer, drop it</button></div></form></div>`)}
     <p><a href="/approve">See all approvals →</a></p><h2>Waiting for you${pending.length ? ` (${pending.length})` : ''}</h2>
     ${pending.length ? pending.map((a) => approvalCard(db, a)) : h`<div class="card empty">Nothing to approve.</div>`}
 <p><a href="?tab=ai">AI visits and WhatsApp clicks</a>: ${traffic ? `${traffic.ai_sessions} AI visits · ${traffic.leads ?? '–'} WhatsApp clicks (7 days)` : 'No traffic snapshot yet'}.</p>${effectsSection(db, id)}${sellingSection(db, site, showAll, cfg.short)}`,
