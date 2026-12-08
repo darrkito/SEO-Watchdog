@@ -8,10 +8,11 @@ import { postEffects, effectsSummary, type Effect } from './effects.ts';
 import { TARGET, type Segment } from './audience.ts';
 import type { Site } from '../db.ts';
 import { listJobs } from './jobs.ts';
+import { aiSummary } from './ai.ts';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const when = (a: string) => { const e = SCHEDULE.find((s) => s.agent === a)!; return `${e.days.length === 7 ? 'daily' : e.days.map((d) => DAYS[d]).join(' + ')} ${e.at} (Mexico City)`; };
-const LABEL: Record<string, string> = { improver: 'Post improver', crawl: 'Site check', collect: 'Data collector (Search Console + Bing)', analyst: 'Analyst', fixer: 'Fixer', researcher: 'Topic researcher', writer: 'Writer (Mon + Wed posts)' };
+const LABEL: Record<string, string> = { ai: 'AI traffic (Clarity)', improver: 'Post improver', crawl: 'Site check', collect: 'Data collector (Search Console + Bing)', analyst: 'Analyst', fixer: 'Fixer', researcher: 'Topic researcher', writer: 'Writer (Mon + Wed posts)' };
 const SEG: Record<Segment, string> = { event: 'Event (target)', planner: 'Planners (target)', 'corporate-event': 'Company event (target)', bulk: 'Bulk / industrial', labels: 'Labels & stickers', other: '-' };
 const blogSection = (db: DatabaseSync, s: Site, all: boolean, short: string): Html => {
   const rows = blogScores(db, s), done = measuring(db, s.id);
@@ -141,6 +142,14 @@ export function agentsPage(db: DatabaseSync, msg?: { error?: string; ok?: string
     ${runsList(db)}${decidedList(db)}`, { refresh: inFlight().length ? 6 : undefined });
 }
 
+const aiSection = (db: DatabaseSync, siteId: number, measured: boolean): Html => {
+  if (!measured) return h`<h2>AI visits and WhatsApp clicks</h2><p class="muted small">Not measured: this site has no Clarity project.</p>`;
+  const rows = db.prepare('SELECT date, sessions, ai_sessions, leads, ai_leads FROM ai_traffic WHERE site_id = ? AND days = 7 ORDER BY date DESC LIMIT 8').all(siteId) as { date: string; sessions: number; ai_sessions: number; leads: number | null; ai_leads: number | null }[];
+  const pages = Object.entries(aiSummary(db, siteId)?.topChatGptPages ?? {});
+  return h`<h2>AI visits and WhatsApp clicks</h2><div class="card" style="overflow-x:auto">${rows.length ? h`<table><thead><tr><th>Date</th><th>Visits</th><th>From AI</th><th>WhatsApp clicks</th><th>From ChatGPT</th></tr></thead><tbody>${rows.map((r) => h`<tr><td>${r.date}</td><td>${r.sessions}</td><td>${r.ai_sessions}</td><td>${r.leads ?? '–'}</td><td>${r.ai_leads ?? '–'}</td></tr>`)}</tbody></table>` : h`<p class="muted small">No snapshots yet.</p>`}
+    <p class="muted small">WhatsApp clicks are approximate: a visit that used two buttons counts twice.</p><h3>Where ChatGPT visitors land (30 days)</h3>${pages.length ? h`<ul>${pages.map(([page, n]) => h`<li>${page}: ${n}</li>`)}</ul>` : h`<p class="muted small">No pages recorded yet.</p>`}</div>`;
+};
+
 /** One page per site: its approvals, agents and controls, blog quality (when the site has a blog), topics and runs. */
 export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: string; ok?: string }, showAll = false, allTopics = false): string | null {
   const site = agentSites(db).find((s) => cfgOf(s)?.short === short);
@@ -180,6 +189,7 @@ export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: 
     <div class="card" style="overflow-x:auto"><table><thead><tr><th>Agent</th><th>Last run</th><th>Status</th><th>Autonomy</th><th></th></tr></thead><tbody>
       ${ALL_AGENTS.filter((a) => cfg.capabilities.includes(a)).map(agentRow)}</tbody></table></div>
     ${cfg.capabilities.includes('improver') ? blogSection(db, site, showAll, cfg.short) : ''}
+    ${aiSection(db, id, !!cfg.clarity)}
     ${effectsSection(db, id)}
     <h2 id="topics">Topic backlog</h2>
     <p class="muted small">"Write now" sends one topic to the writer immediately (about 5 to 10 minutes). The draft appears under "Waiting for you"; nothing goes live until you approve it.</p>

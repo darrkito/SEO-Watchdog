@@ -83,6 +83,10 @@ CREATE TABLE IF NOT EXISTS agent_queue (
   id INTEGER PRIMARY KEY, agent TEXT NOT NULL, site_id INTEGER NOT NULL, slug TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')),
   state TEXT NOT NULL DEFAULT 'queued', last_error TEXT, attempts INTEGER NOT NULL DEFAULT 0, updated_at TEXT,
   UNIQUE (agent, site_id, slug));
+CREATE TABLE IF NOT EXISTS ai_traffic (
+  site_id INTEGER NOT NULL, date TEXT NOT NULL, days INTEGER NOT NULL, sessions INTEGER NOT NULL,
+  ai_sessions INTEGER NOT NULL, leads INTEGER, ai_leads INTEGER, data_json TEXT NOT NULL,
+  PRIMARY KEY (site_id, date, days));
 CREATE TABLE IF NOT EXISTS metrics (
   site_id INTEGER NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, query TEXT NOT NULL DEFAULT '', page TEXT NOT NULL DEFAULT '',
   clicks REAL NOT NULL DEFAULT 0, impressions REAL NOT NULL DEFAULT 0, position REAL NOT NULL DEFAULT 0,

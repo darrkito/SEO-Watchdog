@@ -12,6 +12,7 @@ import { runSite } from '../crawl.ts';
 import { alertText, sendAlert } from '../alert.ts';
 import { battle } from '../gaps.ts';
 import { collect } from './collect.ts';
+import { aiAgent, aiSummary } from './ai.ts';
 import { blogScores } from './blogscore.ts';
 import { postEffects, effectsSummary } from './effects.ts';
 import { fetchRankingUpdates } from './googleupdates.ts';
@@ -298,7 +299,7 @@ export function weeklySummary(db: DatabaseSync, siteId: number, segments = true)
   const findings = db.prepare("SELECT rule_id, severity, COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity != 'info' GROUP BY rule_id, severity ORDER BY n DESC LIMIT 12").all(siteId);
   const bing = db.prepare("SELECT query, SUM(clicks) clicks, SUM(impressions) impressions, ROUND(AVG(position),1) position FROM metrics WHERE site_id = ? AND source = 'bing' AND date >= ? GROUP BY query ORDER BY impressions DESC LIMIT 10").all(siteId, dayAgo(35));
   return { period: { now: `${dayAgo(8)}..${dayAgo(2)}`, before: `${dayAgo(15)}..${dayAgo(9)}` }, totals: { now: { ...cur, p: r1(cur.p) }, before: { ...prev, p: r1(prev.p) } },
-    queries: movers('query'), pages: movers('page'), strikingDistance: striking, sitemapPagesWithNoSearchImpressions30d: { count: noVis.length, sample: noVis.slice(0, 12) }, openFindings: findings, bingTopQueries: bing, effectOfOurPosts: effectsSummary(postEffects(db, siteId)), ...(segments ? { audienceSegments: segmentShare(db, siteId) } : {}) };
+    aiTraffic: aiSummary(db, siteId), queries: movers('query'), pages: movers('page'), strikingDistance: striking, sitemapPagesWithNoSearchImpressions30d: { count: noVis.length, sample: noVis.slice(0, 12) }, openFindings: findings, bingTopQueries: bing, effectOfOurPosts: effectsSummary(postEffects(db, siteId)), ...(segments ? { audienceSegments: segmentShare(db, siteId) } : {}) };
 }
 
 /** Share of Google impressions/clicks (28d) going to each customer segment: the number that shows whether the SEO turn is working. */
@@ -331,6 +332,7 @@ export const analystAgent: AgentFn = async (c) => {
 Usa solo estos números; si algo no se puede concluir con tan pocos datos, dilo. No inventes volúmenes ni causas.
 effectOfOurPosts compara cada post reescrito contra las páginas que no tocamos en las mismas fechas (better, same, worse, measuring, too little data): di cuántos hay de cada uno; si hay 'worse', nómbralos, pero no recomiendes revertir con menos de 6 semanas desde el cambio. Si googleUpdates trae alguna actualización (anunciada, en curso o terminada hace menos de 7 días), dilo con su nombre, aclara que no se puede separar su efecto del nuestro y no recomiendes revertir nada. Si googleUpdates es null, di que no se pudo comprobar. Si un post subió, menciónalo como lo que funciona.
 ${c.cfg?.segments ? 'Incluye una línea sobre audienceSegments: qué parte de las impresiones viene de eventos/bodas (cliente ideal) frente a etiquetas/volumen, según el brief.' : ''}
+aiTraffic viene de Clarity: visitas desde asistentes de IA y clics de WhatsApp (aproximados). Dedícale una línea y menciona a qué páginas llegan; si es null, no hay medición para este sitio.
 ${audience(c)}
 
 ${JSON.stringify({ ...s, googleUpdates })}`,
@@ -1040,5 +1042,5 @@ export async function publish(db: DatabaseSync, approvalId: number): Promise<str
   }
 }
 
-export const AGENTS: Record<string, AgentFn> = { crawl: crawlAgent, collect: collectAgent, analyst: analystAgent, researcher: researcherAgent, writer: writerAgent, fixer: fixerAgent, improver: improverAgent };
+export const AGENTS: Record<string, AgentFn> = { crawl: crawlAgent, collect: collectAgent, ai: aiAgent, analyst: analystAgent, researcher: researcherAgent, writer: writerAgent, fixer: fixerAgent, improver: improverAgent };
 export const LLM_AGENTS = new Set(['analyst', 'researcher', 'writer', 'fixer', 'improver']);

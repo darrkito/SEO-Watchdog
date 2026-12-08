@@ -86,6 +86,9 @@ test('weeklySummary works on an empty database and reads metrics when present', 
   const db = openDb(join(process.env.WATCHDOG_DATA!, 'a.db'));
   db.prepare("INSERT INTO sites (id, url) VALUES (1, 'https://x.mx/')").run();
   assert.equal(weeklySummary(db, 1).totals.now.i, 0);
+  assert.equal(weeklySummary(db, 1).aiTraffic, null);
+  db.prepare("INSERT INTO ai_traffic VALUES (1, '2026-01-01', 30, 100, 20, 5, 2, ?)").run(JSON.stringify({ chatgpt: { topPages: { '/blog': 7 } } }));
+  assert.deepEqual(weeklySummary(db, 1).aiTraffic?.topChatGptPages, { '/blog': 7 });
   const d = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
   const put = db.prepare("INSERT INTO metrics VALUES (1, 'gsc', ?, ?, ?, ?, ?, ?)");
   put.run(d(3), 'etiquetas', 'https://x.mx/a', 2, 50, 12); put.run(d(10), 'etiquetas', 'https://x.mx/a', 1, 20, 14);

@@ -10,6 +10,7 @@ export type AgentSite = {
   short: string;         // dashboard page: /agents/<short>
   label: string;         // heading on the dashboard
   capabilities: string[]; // agents this site runs (the rest are shown as waiting, with `pendingNote`)
+  clarity?: { project: string; leads?: boolean };
   pendingNote?: string;
   neverWrite?: string[];
   seedKeywords?: string[]; // curated topic-research seeds, searched before the top GSC queries (which are usually already written)
@@ -115,7 +116,7 @@ export const AGENT_SITES: Record<string, AgentSite> = {
   ],
   guideFiles: ['AGENTS.md', 'CLAUDE.md'],
     factFiles: ['src/content/products.ts'],
-    short: 'yume', label: 'Yume (studioyume.mx)', capabilities: ['crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'es', segments: true, listPosts: blogTsPosts, postFiles: () => ['src/content/blog.ts', 'src/content/blog-dulceros.ts'],
+    clarity: { project: 'yfgkmcjep5', leads: true }, short: 'yume', label: 'Yume (studioyume.mx)', capabilities: ['ai', 'crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'es', segments: true, listPosts: blogTsPosts, postFiles: () => ['src/content/blog.ts', 'src/content/blog-dulceros.ts'],
     research: {
       context: 'Puedes leer el repo (src/content/products.ts, blog.ts) y buscar en la web para validar demanda y qué responde la competencia. El tema debe conectar con productos o servicios reales de Yume. Solo temas que Yume pueda cumplir con lo que de verdad produce.',
       priority: 'Prioridad: al menos 6 de los 8 temas deben hablarle al cliente ideal del brief (bodas primero; luego contenido para wedding/event planners, que son los mejores aliados; luego baby shower, cumpleaños, bautizo, primera comunión, XV años, graduación, regalos o sorpresas de cualquier persona para un ser querido, y eventos de empresa como posadas). Incluye al menos 1 tema pensado para planners. Máximo 1 tema de etiquetas/stickers y solo con ángulo de evento o regalo.',
@@ -157,7 +158,7 @@ AGENT_SITES['luvory.com.mx'] = {
   ],
   guideFiles: ['CLAUDE.md', 'SEO.md'],
   factFiles: ['src/data/pricing.ts', 'src/data/business.ts'],
-  short: 'luvory', label: 'Luvory (luvory.com.mx)', capabilities: ['crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'es', segments: false, listPosts: luvoryPosts, postFiles: () => ['src/data/blog-posts.ts'],
+  clarity: { project: 'y4le5gb59t', leads: true }, short: 'luvory', label: 'Luvory (luvory.com.mx)', capabilities: ['ai', 'crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'es', segments: false, listPosts: luvoryPosts, postFiles: () => ['src/data/blog-posts.ts'],
   research: {
     context: 'Luvory es una empresa real de renta de baños portátiles de lujo, remolques sanitarios y baños VIP para bodas, conciertos, festivales, eventos deportivos y corporativos en Guadalajara, Zapopan, Tlaquepaque, Tlajomulco y Tequila. Puedes leer el repo (src/data/blog-posts.ts, src/data/pricing.ts, PLAN-trafico-ventas.md, SEO.md) y buscar en la web para validar demanda y qué publica la competencia. Solo temas que Luvory pueda cumplir y respaldar con su oferta real.',
     priority: 'Prioridad (plan de tráfico del 2026-10-19): la búsqueda total del nicho en Guadalajara es chica, así que prefiere temas que ayuden a quienes DECIDEN el evento: wedding planners, haciendas y venues, productoras de conciertos y festivales, organizadores de eventos corporativos y de obra (cuántos baños, normas y permisos, logística, costos, temporada: posadas y fin de año). Al menos 5 de los 8 temas con modificador local (Guadalajara, Zapopan, Tequila, Tlajomulco, Tlaquepaque). No propongas crónicas de eventos que ya pasaron salvo guías útiles de logística, y no dupliques los posts de eventos ya publicados.',
@@ -300,7 +301,7 @@ AGENT_SITES['dizayn.com.mx'] = {
   ],
   guideFiles: ['CLAUDE.md', 'PLAN-redesign-web-seo-geo.md'],
   factFiles: ['content/mx-pricing.ts', 'content/cases.ts'],
-  offLimits: ['video', 'fotograf', 'redes sociales', 'social media', 'community manager', 'instagram', 'facebook', 'tiktok', 'graphic design', 'diseno grafico', 'embudo', 'funnel'], short: 'dizayn', label: 'Dizayn MX (dizayn.com.mx)', capabilities: ['crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'es', segments: false, listPosts: dizaynMxPosts, postFiles: () => ['content/blog.ts'],
+  offLimits: ['video', 'fotograf', 'redes sociales', 'social media', 'community manager', 'instagram', 'facebook', 'tiktok', 'graphic design', 'diseno grafico', 'embudo', 'funnel'], clarity: { project: 'y7tbs2av0v', leads: true }, short: 'dizayn', label: 'Dizayn MX (dizayn.com.mx)', capabilities: ['ai', 'crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'es', segments: false, listPosts: dizaynMxPosts, postFiles: () => ['content/blog.ts'],
   research: {
     context: 'Dizayn es una agencia de diseño web, SEO y GEO en Guadalajara, Jalisco, que vende a negocios de México (la sección /usa es otro mercado y no se toca). Puedes leer el repo (content/blog.ts, content/services.ts, content/cases.ts, content/mx-pricing.ts) y buscar en la web para validar demanda y qué responde la competencia. Solo temas que Dizayn pueda cumplir con sus servicios reales y que se apoyen en sus casos (Lemus Weddings, Luvory, Studio Yume, Vexon).',
     priority: 'Prioridad: al menos 5 de los 8 temas deben ser preguntas de decisión de dueños de negocio en Guadalajara/México (costo, plazos, a medida vs plantilla, SEO local, aparecer en ChatGPT y AI Overviews) que se puedan responder con un caso propio. El dominio es joven: prefiere cola larga.',
@@ -335,7 +336,7 @@ El sitemap y llms.txt se arman solos desde el contenido.`,
 };
 
 AGENT_SITES['blockchains.click'] = {
-  short: 'blockchains', label: 'Blockchains.Click (blockchains.click)', capabilities: ['crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'en', segments: false,
+  clarity: { project: 'y7tcafgriq' }, short: 'blockchains', label: 'Blockchains.Click (blockchains.click)', capabilities: ['ai', 'crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'en', segments: false,
   listPosts: blockchainsPosts,
   postFiles: slug => { const es = esSlugOf(AGENT_SITES['blockchains.click'].worktree, slug); return [`content/blog/${slug}.mdx`, ...(es ? [`content/blog-es/${es}.mdx`] : [])]; },
   wholeFile: true, checkLinks: true, guideFiles: [], factFiles: ['lib/fees.ts', 'lib/content/swapPairs.ts'],
