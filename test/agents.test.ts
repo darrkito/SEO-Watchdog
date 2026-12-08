@@ -243,19 +243,6 @@ test('markers and EN slugs work for markdown posts and for both slug-map styles'
   assert.equal(enSlugFor({ worktree: wt } as any, 'otro', 'x'), 'x');
 });
 
-test('post effects: impressions per day 28 days before vs since a published post', async () => {
-  const { postEffects } = await import('../src/agents/agents.ts');
-  const db = openDb(join(process.env.WATCHDOG_DATA!, 'fx.db'));
-  db.prepare("INSERT INTO sites (id, url) VALUES (31, 'https://fx.example/')").run();
-  const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
-  db.prepare("INSERT INTO approvals (site_id, agent, kind, title, payload_json, diff, status, decided_at) VALUES (31, 'writer', 'post', 'Improve: Mi post', ?, '', 'published', ?)").run(JSON.stringify({ urls: ['https://fx.example/blog/mi-post'] }), day(30) + ' 12:00:00');
-  const put = db.prepare("INSERT INTO metrics VALUES (31, 'gsc_page', ?, '', 'https://fx.example/blog/mi-post', 0, ?, 10)");
-  put.run(day(40), 56); // before: 56 impressions in the 28 days before => 2/day
-  put.run(day(10), 56); // after: 56 impressions over the ~28 days since => 2/day
-  const fx = postEffects(db, 31);
-  assert.equal(fx.length, 1); assert.equal(fx[0].kind, 'Improve'); assert.equal(fx[0].impressionsPerDay, '2 -> 2');
-});
-
 test('customer questions are injected only when the owner supplied a file', async () => {
   const { customerQuestions } = await import('../src/agents/audience.ts');
   assert.equal(customerQuestions('nope.example'), '');

@@ -13,6 +13,7 @@ import { alertText, sendAlert } from '../alert.ts';
 import { battle } from '../gaps.ts';
 import { collect } from './collect.ts';
 import { blogScores } from './blogscore.ts';
+import { postEffects, effectsSummary } from './effects.ts';
 import { fetchRankingUpdates } from './googleupdates.ts';
 import { audienceBrief, customerQuestions, seoPlaybook, segmentOf, TARGET } from './audience.ts';
 import { runClaude, runCodex, extractJson, type ClaudeResult, type CodexResult } from './runner.ts';
@@ -297,22 +298,7 @@ export function weeklySummary(db: DatabaseSync, siteId: number, segments = true)
   const findings = db.prepare("SELECT rule_id, severity, COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity != 'info' GROUP BY rule_id, severity ORDER BY n DESC LIMIT 12").all(siteId);
   const bing = db.prepare("SELECT query, SUM(clicks) clicks, SUM(impressions) impressions, ROUND(AVG(position),1) position FROM metrics WHERE site_id = ? AND source = 'bing' AND date >= ? GROUP BY query ORDER BY impressions DESC LIMIT 10").all(siteId, dayAgo(35));
   return { period: { now: `${dayAgo(8)}..${dayAgo(2)}`, before: `${dayAgo(15)}..${dayAgo(9)}` }, totals: { now: { ...cur, p: r1(cur.p) }, before: { ...prev, p: r1(prev.p) } },
-    queries: movers('query'), pages: movers('page'), strikingDistance: striking, sitemapPagesWithNoSearchImpressions30d: { count: noVis.length, sample: noVis.slice(0, 12) }, openFindings: findings, bingTopQueries: bing, effectOfOurPosts: postEffects(db, siteId), ...(segments ? { audienceSegments: segmentShare(db, siteId) } : {}) };
-}
-
-/** Posts the agents published or improved 14 to 120 days ago: Google impressions per day in the 28 days before vs the days since (same page). */
-export function postEffects(db: DatabaseSync, siteId: number) {
-  const out: { post: string; kind: string; date: string; impressionsPerDay: string; clicksPerDay: string }[] = [];
-  const rows = db.prepare("SELECT title, json_extract(payload_json, '$.urls[0]') url, substr(decided_at, 1, 10) d FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'published' AND decided_at BETWEEN datetime('now', '-120 days') AND datetime('now', '-14 days') ORDER BY decided_at DESC LIMIT 12").all(siteId) as { title: string; url: string | null; d: string }[];
-  const sum = db.prepare("SELECT COALESCE(SUM(impressions),0) i, COALESCE(SUM(clicks),0) c FROM metrics WHERE site_id = ? AND source = 'gsc_page' AND (page = ? OR page = ?) AND date BETWEEN ? AND ?");
-  const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
-  for (const r of rows) {
-    if (!r.url) continue;
-    const u = r.url.replace(/\/$/, ''), from = addDays(r.d, -28), until = dayAgo(2), days = Math.max(1, Math.round((Date.parse(until) - Date.parse(r.d)) / 86_400_000));
-    const b = sum.get(siteId, u, u + '/', from, addDays(r.d, -1)) as { i: number; c: number }, a = sum.get(siteId, u, u + '/', r.d, until) as { i: number; c: number };
-    out.push({ post: r.title, kind: r.title.split(':')[0], date: r.d, impressionsPerDay: `${r1(b.i / 28)} -> ${r1(a.i / days)}`, clicksPerDay: `${r1(b.c / 28)} -> ${r1(a.c / days)}` });
-  }
-  return out;
+    queries: movers('query'), pages: movers('page'), strikingDistance: striking, sitemapPagesWithNoSearchImpressions30d: { count: noVis.length, sample: noVis.slice(0, 12) }, openFindings: findings, bingTopQueries: bing, effectOfOurPosts: effectsSummary(postEffects(db, siteId)), ...(segments ? { audienceSegments: segmentShare(db, siteId) } : {}) };
 }
 
 /** Share of Google impressions/clicks (28d) going to each customer segment: the number that shows whether the SEO turn is working. */
@@ -343,7 +329,7 @@ export const analystAgent: AgentFn = async (c) => {
     prompt: `Eres el analista SEO de ${c.site.url}. Abajo hay datos reales y ya calculados (Search Console y Bing, semana contra semana). Escribe en español un informe breve (máx 220 palabras) para el dueño:
 1) Qué funciona, 2) Qué no funciona o cae, 3) Hasta 4 acciones concretas, cada una con el agente que debe hacerla (fixer = corrige en el sitio, researcher = busca temas, writer = escribe posts, owner = solo el dueño).
 Usa solo estos números; si algo no se puede concluir con tan pocos datos, dilo. No inventes volúmenes ni causas.
-Si effectOfOurPosts muestra que un post nuestro bajó mucho en impresiones por día (más de 40%), dilo, pero no recomiendes revertir con menos de 6 semanas desde el cambio. Si googleUpdates trae alguna actualización (anunciada, en curso o terminada hace menos de 7 días), dilo con su nombre, aclara que no se puede separar su efecto del nuestro y no recomiendes revertir nada. Si googleUpdates es null, di que no se pudo comprobar. Si un post subió, menciónalo como lo que funciona.
+effectOfOurPosts compara cada post reescrito contra las páginas que no tocamos en las mismas fechas (better, same, worse, measuring, too little data): di cuántos hay de cada uno; si hay 'worse', nómbralos, pero no recomiendes revertir con menos de 6 semanas desde el cambio. Si googleUpdates trae alguna actualización (anunciada, en curso o terminada hace menos de 7 días), dilo con su nombre, aclara que no se puede separar su efecto del nuestro y no recomiendes revertir nada. Si googleUpdates es null, di que no se pudo comprobar. Si un post subió, menciónalo como lo que funciona.
 ${c.cfg?.segments ? 'Incluye una línea sobre audienceSegments: qué parte de las impresiones viene de eventos/bodas (cliente ideal) frente a etiquetas/volumen, según el brief.' : ''}
 ${audience(c)}
 

@@ -4,6 +4,7 @@ import { h, raw, layout, chip, ago, type Html, type Sev } from '../html.ts';
 import { SCHEDULE, ALL_AGENTS, agentSites, decide, runAgent, inFlight, cfgOf, capable, isPaused, resumeQueued } from './scheduler.ts';
 import { LLM_AGENTS, executorMode, measuring } from './agents.ts';
 import { blogScores } from './blogscore.ts';
+import { postEffects, effectsSummary, type Effect } from './effects.ts';
 import { TARGET, type Segment } from './audience.ts';
 import type { Site } from '../db.ts';
 import { listJobs } from './jobs.ts';
@@ -30,6 +31,16 @@ const blogSection = (db: DatabaseSync, s: Site, all: boolean, short: string): Ht
       <td class="num small">${r.impressions ? `${r.impressions} views · ${r.clicks} clicks` : '-'}</td>
       <td>${working.has(r.slug) ? chip('info', 'Working on it…') : waiting.has(r.slug) ? h`<a class="small" href="#approval-${waiting.get(r.slug)}">Draft waiting for you ↓</a>` : h`${done.has(r.slug) ? h`<span class="muted small">Changed ${done.get(r.slug)!.changed}, measuring until ${done.get(r.slug)!.until}</span>` : ''}<form method="post" action="/agents/improve"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="slug" value="${r.slug}"><button class="btn link">${done.has(r.slug) ? 'Improve anyway' : 'Improve'}</button></form>`}</td></tr>`)}
     </tbody></table>${rows.length > 25 ? h`<p class="muted small">${all ? `Showing all ${rows.length}.` : `Showing the 25 lowest of ${rows.length}.`} <a href="/agents/${short}?${all ? '' : 'all=1'}#blogs">${all ? 'Show only the 25 lowest' : `Show all ${rows.length}`}</a></p>` : ''}</div>`;
+};
+
+const effectsSection = (db: DatabaseSync, siteId: number): Html => {
+  const rows = postEffects(db, siteId); if (!rows.length) return h``;
+  const { counts } = effectsSummary(rows), judged = rows.filter((r) => ['worse', 'better', 'same'].includes(r.verdict)).slice(0, 30);
+  const tone = (v: Effect['verdict']): Sev => v === 'worse' ? 'critical' : v === 'better' ? 'good' : v === 'same' ? 'info' : 'warn';
+  return h`<h2>Did our rewrites work?</h2>
+    <p class="muted small">Impressions per day, 28 days before the first rewrite against the days since the last change, compared with pages we did not touch. A verdict needs 28 days.</p>
+    <div class="row" style="justify-content:flex-start;margin-bottom:10px">${(Object.keys(counts) as Effect['verdict'][]).map((v) => chip(tone(v), `${v}: ${counts[v]}`))}</div>
+    ${judged.length ? h`<div class="card" style="overflow-x:auto"><table><thead><tr><th>Post</th><th>Last change</th><th>Impressions/day</th><th>Clicks/day</th><th>vs untouched</th><th>Verdict</th></tr></thead><tbody>${judged.map((r) => h`<tr><td><a href="${r.url}" target="_blank" rel="noopener">${r.post}</a></td><td>${r.last}</td><td>${r.impressionsPerDay}</td><td>${r.clicksPerDay}</td><td>${r.vsUntouched?.toFixed(2)}x</td><td>${chip(tone(r.verdict), r.verdict)}</td></tr>`)}</tbody></table></div>` : h`<p class="muted small">${counts.measuring} still measuring.</p>`}`;
 };
 
 /** "Fix now": queue the fixer for the picked findings (or every open critical/warn one). It prepares a change; approval still decides what goes live. */
@@ -169,6 +180,7 @@ export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: 
     <div class="card" style="overflow-x:auto"><table><thead><tr><th>Agent</th><th>Last run</th><th>Status</th><th>Autonomy</th><th></th></tr></thead><tbody>
       ${ALL_AGENTS.filter((a) => cfg.capabilities.includes(a)).map(agentRow)}</tbody></table></div>
     ${cfg.capabilities.includes('improver') ? blogSection(db, site, showAll, cfg.short) : ''}
+    ${effectsSection(db, id)}
     <h2 id="topics">Topic backlog</h2>
     <p class="muted small">"Write now" sends one topic to the writer immediately (about 5 to 10 minutes). The draft appears under "Waiting for you"; nothing goes live until you approve it.</p>
     <div class="card">${topics.length ? h`<ul class="urls">${topics.map((t) => h`<li><span class="u"><b>${t.title}</b> ${t.action !== 'new' ? chip('info', t.action) : ''}<br><span class="m" style="white-space:pre-line">${t.query ? `“${t.query}” · ` : ''}${t.why}</span></span><span class="m">score ${t.score}</span>${writeCell(t)}</li>`)}</ul>
