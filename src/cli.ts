@@ -39,10 +39,10 @@ const { positionals: [cmd, arg], values: opt } = parseArgs({
   options: {
     market: { type: 'string' }, limit: { type: 'string' }, 'competitor-of': { type: 'string' }, ua: { type: 'string' },
     concurrency: { type: 'string' }, 'no-alert': { type: 'boolean' }, 'no-expand': { type: 'boolean' }, apply: { type: 'boolean' },
-    severity: { type: 'string' }, status: { type: 'string' }, run: { type: 'string' },
+    preview: { type: 'boolean' }, severity: { type: 'string' }, status: { type: 'string' }, run: { type: 'string' },
   },
 });
-const db = openDb();
+const db = cmd === 'serve' ? null as any : openDb();
 const die = (m: string): never => { console.error(m); process.exit(1); };
 const site = (ref?: string): Site => findSite(db, ref ?? die('missing <site>')) ?? die(`unknown site: ${ref} (see: sites)`);
 const posInt = (v: string | undefined, d: number, name: string) => {
@@ -210,7 +210,7 @@ switch (cmd) {
   }
   case 'serve': {
     const { startServer } = await import('./dashboard.ts');
-    startServer(arg ? posInt(arg, 4321, 'port') : undefined);
+    startServer(arg ? posInt(arg, 4321, 'port') : undefined, { preview: opt.preview });
     break;
   }
   case 'mute':

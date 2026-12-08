@@ -95,7 +95,7 @@ function workingBanner(db: DatabaseSync, only?: number): Html | '' {
   return h`<div class="banner info"><b>Working now:</b> ${label}. This page refreshes by itself; a draft appears under "Waiting for you" (newest first) when it is ready.</div>`;
 }
 
-function killCard(db: DatabaseSync, siteId?: number): Html {
+export function killCard(db: DatabaseSync, siteId?: number): Html {
   const paused = isPaused(db), waiting = (db.prepare('SELECT COUNT(*) n FROM agent_queue').get() as { n: number }).n;
   const retrying = listJobs(db, siteId).waiting.filter((job) => job.note);
   return h`<div class="card row">${paused ? h`<span>${chip('warn', 'Paused')} <span class="small">${waiting} job${waiting === 1 ? '' : 's'} waiting in the queue. Nothing is cancelled; Resume continues them in order.</span></span>` : h`<span>${chip('good', 'Fleet running')}${waiting ? h` <span class="small muted">${waiting} in the queue</span>` : ''}</span>`}
@@ -143,6 +143,17 @@ export function agentsPage(db: DatabaseSync, msg?: { error?: string; ok?: string
       ${week.map((w) => h`<tr><td>${LABEL[w.agent] ?? w.agent}</td><td class="num">${w.runs}</td><td class="num">${fmt(w.tin)}</td><td class="num">${fmt(w.tout)}</td><td class="num">${LLM_AGENTS.has(w.agent) ? `$${w.cost}` : '-'}</td><td class="num">${w.bad || ''}</td></tr>`)}</tbody></table>
       <p class="muted small">Subscription usage: nothing is billed per token. "List-price value" is what the same tokens would cost on the API, to compare weeks.</p>` : h`<p class="muted small">No runs yet.</p>`}</div>
     ${runsList(db)}${decidedList(db)}`, { refresh: inFlight().length ? 6 : undefined });
+}
+
+export function fleetPage(db: DatabaseSync, place: 'approve' | 'activity', msg?: { error?: string; ok?: string }): string {
+  const flash = h`${msg?.error ? h`<div class="banner warn">${msg.error}</div>` : ''}${msg?.ok ? h`<div class="banner info">${msg.ok}</div>` : ''}`;
+  if (place === 'approve') {
+    const sites = agentSites(db), pending = db.prepare("SELECT * FROM approvals WHERE status = 'pending' ORDER BY id DESC").all() as any[];
+    return layout('Approve', h`<h1>Approve</h1>${flash}${pending.length ? pending.map(a => approvalCard(db, a, (() => { const site = sites.find(s => s.id === a.site_id); return site ? cfgOf(site)?.short : undefined; })())) : h`<div class="card empty">Nothing to approve.</div>`}`, { refresh: inFlight().length ? 6 : undefined });
+  }
+  const week = db.prepare("SELECT agent, COUNT(*) runs, SUM(tokens_in) tin, SUM(tokens_out) tout, ROUND(SUM(cost_usd),2) cost, SUM(status != 'ok') bad FROM agent_runs WHERE started_at >= datetime('now', '-7 days') GROUP BY agent").all() as any[];
+  const jobs = listJobs(db).waiting;
+  return layout('Activity', h`<h1>Activity</h1>${flash}${workingBanner(db)}<h2>Queue</h2><div class="card">${jobs.length ? jobs.map(j => h`<p>${j.label}${j.note ? ` · ${j.note}` : ''}</p>`) : h`<p class="muted">Nothing waiting.</p>`}</div>${runsList(db)}${decidedList(db)}<h2>Usage, last 7 days</h2><div class="card">${week.length ? h`<table><thead><tr><th>Agent</th><th>Runs</th><th>Tokens in</th><th>Tokens out</th><th>List-price value</th><th>Not ok</th></tr></thead><tbody>${week.map(w => h`<tr><td>${LABEL[w.agent] ?? w.agent}</td><td>${w.runs}</td><td>${fmt(w.tin)}</td><td>${fmt(w.tout)}</td><td>${LLM_AGENTS.has(w.agent) ? `$${w.cost}` : '-'}</td><td>${w.bad || ''}</td></tr>`)}</tbody></table><p class="muted small">Subscription usage: nothing is billed per token. List-price value compares API costs.</p>` : h`<p class="muted small">No runs yet.</p>`}</div>`, { refresh: inFlight().length ? 6 : undefined });
 }
 
 const aiSection = (db: DatabaseSync, siteId: number, measured: boolean): Html => {

@@ -1,9 +1,11 @@
 // Localhost dashboard: plain-language health per site, issues ranked by urgency, changes as sentences.
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { setPriority } from 'node:os';
 import { domainToUnicode } from 'node:url';
-import type { DatabaseSync } from 'node:sqlite';
-import { openDb, addSite, type Site } from './db.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { openDb, addSite, DATA_DIR, type Site } from './db.ts';
 import { runSite } from './crawl.ts';
 import { alertText, sendAlert } from './alert.ts';
 import { ruleInfo, describeChange, RULES } from './catalog.ts';
@@ -12,7 +14,7 @@ import { findProperty } from './gsc.ts';
 import { resubmit } from './submit.ts';
 import { battle, rivalBattle } from './gaps.ts';
 import { hasLlm, canWebSearch, MODEL } from './llm.ts';
-import { agentsPage, agentsPost, queueFix, siteAgentsPage } from './agents/page.ts';
+import { agentsPage, agentsPost, queueFix, siteAgentsPage, fleetPage, killCard } from './agents/page.ts';
 import { agentSites, capable, cfgOf } from './agents/scheduler.ts';
 import { serial, startScheduler } from './agents/scheduler.ts';
 import { h, raw, layout, chip, trendChart, safeHref, pathOf, ago, type Html, type Sev } from './html.ts';
@@ -488,11 +490,15 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   return new URLSearchParams(body);
 }
 
-export function startServer(port = Number(process.env.PORT) || 4321) {
-  const db = openDb();
+export function agentReturnPath(referer: string, host: string): string {
+  try { const ref = new URL(referer), p = ref.pathname; if (ref.host !== host || !/^https?:$/.test(ref.protocol) || !(/^\/agents(\/[a-z]+)?$/.test(p) || /^\/site\/\d+(\/page)?$/.test(p) || ['/','/sites','/approve','/activity','/settings'].includes(p))) return '/agents'; ref.searchParams.delete('ok'); ref.searchParams.delete('err'); ref.searchParams.delete('msg'); return p + ref.search; } catch { return '/agents'; }
+}
+
+export function startServer(port = Number(process.env.PORT) || 4321, opts: { preview?: boolean } = {}) {
+  const db = opts.preview ? new DatabaseSync(join(DATA_DIR, 'watchdog.db'), { readOnly: true }) : openDb();
   setPriority(19); // live trading bots share this machine
-  startScheduler(db);
-  const send = (res: ServerResponse, status: number, html: string) => res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(html);
+  if (!opts.preview) startScheduler(db);
+  const send = (res: ServerResponse, status: number, html: string) => { const n = (db.prepare("SELECT COUNT(*) n FROM approvals WHERE status = 'pending'").get() as { n: number }).n; return res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(html.replace('<!--BADGE-->', n ? `<span class="badge">${n}</span>` : '').replace('<!--PREVIEW-->', opts.preview ? '<span class="preview">Preview</span>' : '')); };
   const redirect = (res: ServerResponse, to: string) => res.writeHead(303, { location: to }).end();
   const notFound = (res: ServerResponse) => send(res, 404, layout('Not found', h`<div class="card empty">Not found. <a href="/">Back to all sites</a></div>`));
 
@@ -502,15 +508,16 @@ export function startServer(port = Number(process.env.PORT) || 4321) {
       const siteMatch = url.pathname.match(/^\/site\/(\d+)(\/[a-z-]+)?$/);
       const site = siteMatch ? (db.prepare('SELECT * FROM sites WHERE id = ?').get(Number(siteMatch[1])) as Site | undefined) : undefined;
       if (req.method === 'POST') {
+        if (opts.preview) return send(res, 403, 'preview mode: actions are disabled');
         // Localhost-only app, but a page in another tab could still POST here: require same-origin.
         const origin = req.headers.origin;
         if ((origin && new URL(origin).host !== req.headers.host) || req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, 'Cross-site request refused');
         const form = await readForm(req);
         if (url.pathname.startsWith('/agents/')) {
           // Post/redirect/get: the page then refreshes safely while an agent works, and a reload never re-submits the click.
-          const back = (() => { try { const p = new URL(req.headers.referer ?? '').pathname; return /^\/agents(\/[a-z]+)?$/.test(p) ? p : '/agents'; } catch { return '/agents'; } })();
-          try { return redirect(res, `${back}?ok=${encodeURIComponent(agentsPost(db, url.pathname.slice(8), form))}`); }
-          catch (e) { return redirect(res, `${back}?err=${encodeURIComponent((e as Error).message)}`); }
+          const back = agentReturnPath(req.headers.referer ?? '', req.headers.host ?? '');
+          try { return redirect(res, `${back}${back.includes('?') ? '&' : '?'}ok=${encodeURIComponent(agentsPost(db, url.pathname.slice(8), form))}`); }
+          catch (e) { return redirect(res, `${back}${back.includes('?') ? '&' : '?'}err=${encodeURIComponent((e as Error).message)}`); }
         }
         if (url.pathname === '/sites') {
           const r = await addSite(db, { url: form.get('url') ?? '', market: form.get('market') ?? '' });
@@ -536,8 +543,14 @@ export function startServer(port = Number(process.env.PORT) || 4321) {
         else return notFound(res);
         return redirect(res, `/site/${site.id}?tab=issues`);
       }
-      if (url.pathname === '/') return send(res, 200, overviewPage(db));
+      if (req.method !== 'GET') return notFound(res);
+      if (url.pathname === '/manifest.webmanifest') return res.writeHead(200, { 'content-type': 'application/manifest+json' }).end(JSON.stringify({ name: 'SEO Watchdog', short_name: 'Watchdog', display: 'standalone', start_url: '/', theme_color: '#151b2b', background_color: '#151b2b', icons: [192,512].map(n => ({ src: `/assets/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) }));
+      const assets: Record<string, URL> = { '/assets/icon-192.png': new URL('../assets/icon-192.png', import.meta.url), '/assets/icon-512.png': new URL('../assets/icon-512.png', import.meta.url), '/assets/apple-touch-icon.png': new URL('../assets/apple-touch-icon.png', import.meta.url) };
+      if (assets[url.pathname]) return res.writeHead(200, { 'content-type': 'image/png' }).end(readFileSync(assets[url.pathname]));
       const flash = { ok: url.searchParams.get('ok') ?? undefined, error: url.searchParams.get('err') ?? undefined };
+      if (url.pathname === '/' || url.pathname === '/sites') return send(res, 200, overviewPage(db, flash));
+      if (url.pathname === '/approve' || url.pathname === '/activity') return send(res, 200, fleetPage(db, url.pathname.slice(1) as 'approve' | 'activity', flash));
+      if (url.pathname === '/settings') return send(res, 200, layout('Settings', h`<h1>Settings</h1>${flash.error ? h`<div class="banner warn">${flash.error}</div>` : ''}${flash.ok ? h`<div class="banner info">${flash.ok}</div>` : ''}${killCard(db)}<h2>Watch a website</h2><form class="add card" method="post" action="/sites"><label>Website address<input name="url" required placeholder="example.com"></label><label>Countries it sells to<input name="market" placeholder="MX or MX,US" maxlength="40"></label><button class="btn primary">Add site</button></form><p><a href="/agents">All agents →</a></p>`));
       if (url.pathname === '/agents') return send(res, 200, agentsPage(db, flash));
       const agentSite = url.pathname.match(/^\/agents\/([a-z]+)$/);
       if (agentSite) { const p = siteAgentsPage(db, agentSite[1], flash, url.searchParams.has('all'), url.searchParams.get('topics') === 'all'); return p ? send(res, 200, p) : notFound(res); }

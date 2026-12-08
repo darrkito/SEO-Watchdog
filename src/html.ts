@@ -75,12 +75,27 @@ export function trendChart(points: { at: string; critical: number; warn: number 
 }
 
 export function layout(title: string, body: Html, opts: { refresh?: number } = {}): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} · SEO Watchdog</title>${opts.refresh ? `<meta http-equiv="refresh" content="${opts.refresh}">` : ''}
-<style>${CSS}</style></head><body>
-<header class="top"><a href="/" class="brand"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="m13.5 13.5 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>SEO Watchdog</a></header>
-<main>${body.__html}</main></body></html>`;
+  const nav = [['/', 'Today', 'M3 10 12 3l9 7v10h-6v-6H9v6H3z'], ['/sites', 'Sites', 'M3 5h18v14H3z M3 9h18'], ['/approve', 'Approve', 'M4 12l5 5L20 6'], ['/activity', 'Activity', 'M3 12h4l3-7 4 14 3-7h4'], ['/settings', 'Settings', 'M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M18 6l-2 2M8 16l-2 2 M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0']];
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${esc(title)} · SEO Watchdog</title><meta name="theme-color" content="#151b2b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="Watchdog"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/assets/icon-192.png"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<style>${CSS}${SHELL_CSS}</style></head><body>
+<header class="top"><a href="/" class="brand">SEO Watchdog</a><!--PREVIEW--></header>
+<nav class="app-nav" aria-label="Main navigation">${nav.map(([url, label, icon]) => `<a href="${url}" data-place="${url}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icon}"/></svg><span>${label}</span>${url === '/approve' ? '<!--BADGE-->' : ''}</a>`).join('')}</nav>
+<main${opts.refresh ? ` data-refresh="${Number(opts.refresh)}"` : ''}>${body.__html}</main>
+<script>${SCRIPT}${opts.refresh ? POLL : ''}</script></body></html>`;
 }
+
+const SCRIPT = `
+function labelTables(root=document){root.querySelectorAll('table').forEach(t=>{const heads=[...t.querySelectorAll('thead th')].map(x=>x.textContent.trim());t.querySelectorAll('tbody tr').forEach(r=>[...r.cells].forEach((c,i)=>{c.dataset.label=i?heads[i]||'':'';if(!c.dataset.wrapped){c.toggleAttribute('data-empty',!c.textContent.trim()&&!c.children.length);const cell=document.createElement('div');cell.className='cell';cell.append(...c.childNodes);c.append(cell);c.dataset.wrapped='true'}}))})}
+labelTables();
+const path=location.pathname, place=path.startsWith('/site/')||/^\\/agents\\/[a-z]+$/.test(path)?'/sites':['/sites','/approve','/activity','/settings'].includes(path)?path:'/';
+document.querySelectorAll('.app-nav a').forEach(a=>{if(a.dataset.place===place)a.setAttribute('aria-current','page')});
+const params=new URLSearchParams(location.search), flash=params.get('err')||params.get('ok')||params.get('msg');
+if(flash){const banner=[...document.querySelectorAll('main .banner')].find(b=>b.textContent.includes(flash));if(banner){banner.classList.add('toast');banner.setAttribute('role','status');const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Dismiss');close.textContent='×';close.onclick=()=>banner.remove();banner.append(close);if(!params.has('err'))setTimeout(()=>banner.remove(),5000)}['ok','err','msg'].forEach(k=>params.delete(k));history.replaceState(null,'',location.pathname+(params.size?'?'+params:'')+location.hash)}
+`;
+const POLL = `
+let timer; function schedule(){const main=document.querySelector('main'), seconds=Number(main.dataset.refresh);if(!seconds)return;timer=setTimeout(async()=>{const fields=[...main.querySelectorAll('input,textarea,select')];const dirty=fields.some(f=>f.type==='checkbox'||f.type==='radio'?f.checked!==f.defaultChecked:f.tagName==='SELECT'?[...f.options].some((o,i)=>o.selected!==(o.defaultSelected||(!f.multiple&&![...f.options].some(x=>x.defaultSelected)&&i===0))):f.value!==f.defaultValue);if(main.contains(document.activeElement)&&document.activeElement.matches('input,textarea,select,button')||dirty||document.querySelector('dialog[open]')){schedule();return}try{const response=await fetch(location.href,{headers:{'X-Requested-With':'poll'}});if(response.ok){const doc=new DOMParser().parseFromString(await response.text(),'text/html'), next=doc.querySelector('main');if(next){const open=[...main.querySelectorAll('details')].map(d=>d.open), y=scrollY;main.replaceWith(next);next.querySelectorAll('details').forEach((d,i)=>{if(open[i]!==undefined)d.open=open[i]});labelTables(next);scrollTo(scrollX,y)}}}catch{}schedule()},seconds*1000)}schedule();
+`;
 
 const CSS = `
 :root{color-scheme:light;--page:#f9f9f7;--surface:#fcfcfb;--ink:#0b0b0b;--ink-2:#52514e;--muted:#6f6d68;--line:#e1e0d9;--line-2:#c3c2b7;
@@ -92,8 +107,8 @@ const CSS = `
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
-.top{border-bottom:1px solid var(--line);background:var(--surface)}
-.brand{display:flex;align-items:center;gap:8px;max-width:1080px;margin:0 auto;padding:14px 16px;font-weight:650;color:var(--ink)}
+.top{border-bottom:1px solid var(--line);background:var(--surface);display:flex;align-items:center;justify-content:space-between;height:var(--header-height)}
+.brand{display:flex;align-items:center;gap:8px;padding:14px 16px;font-weight:650;color:var(--ink)}
 .brand svg{width:20px;height:20px}
 main{max-width:1080px;margin:0 auto;padding:24px 16px 64px}
 h1{font-size:26px;line-height:1.25;margin:0 0 4px;letter-spacing:-.01em}h2{font-size:17px;margin:32px 0 12px}h3{font-size:15px;margin:0}
@@ -158,4 +173,10 @@ form.stack{display:flex;flex-direction:column;gap:10px;margin-top:10px}form.stac
 ol.actions{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:10px;counter-reset:a}ol.actions li{counter-increment:a;position:relative;padding-left:48px}
 ol.actions li::before{content:counter(a);position:absolute;left:16px;top:16px;font-weight:650;color:var(--muted)}ol.actions .fix{margin:8px 0 4px}
 .kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;font-size:14px}.kv dt{color:var(--muted)}.kv dd{margin:0;overflow-wrap:anywhere}
+`;
+
+const SHELL_CSS = `
+:root{--header-height:calc(64px + env(safe-area-inset-top));--sidebar-width:190px}body{font-size:16px;overflow-wrap:anywhere}.top{padding-top:env(safe-area-inset-top)}.brand{padding-left:max(16px,env(safe-area-inset-left))}.app-nav{position:fixed;z-index:10;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--line);padding:6px max(4px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left))}.app-nav a{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;color:var(--muted);font-size:11px;position:relative;min-height:48px}.app-nav a[aria-current]{color:var(--accent);font-weight:700}.app-nav svg{width:22px;height:22px}.badge{position:absolute;top:0;left:55%;background:var(--critical);color:white;border-radius:99px;padding:0 5px;font-size:11px}.preview{margin:0 16px;color:var(--warning-ink);font-weight:700}main{padding:24px max(16px,env(safe-area-inset-right)) calc(100px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));min-width:0}.card{border-radius:14px;min-width:0}.grid-sites{grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}.btn,.btn.link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;border:1px solid var(--line-2);background:var(--surface);border-radius:8px;color:var(--ink);font-size:14px}input,select,textarea{font-size:16px;max-width:100%}.toast{position:fixed;z-index:20;top:calc(12px + env(safe-area-inset-top));right:16px;left:16px;max-width:500px;margin:auto;box-shadow:0 6px 24px #0003;background:var(--surface);border:1px solid var(--line-2);padding-right:52px}.toast.warn{background:var(--warning-wash)}.toast-close{position:absolute;right:8px;top:4px;border:0;background:none;color:inherit;font-size:24px;width:40px;height:40px}
+@media(min-width:900px){.app-nav{top:0;bottom:0;right:auto;width:var(--sidebar-width);flex-direction:column;justify-content:flex-start;border-top:0;border-right:1px solid var(--line);padding:calc(var(--header-height) + 16px) 8px 16px}.app-nav a{flex:none;flex-direction:row;justify-content:flex-start;gap:12px;padding:10px;font-size:14px;border-radius:8px}.app-nav a[aria-current]{background:var(--page)}.badge{position:static;margin-left:auto}main{margin-left:var(--sidebar-width)}.top{position:fixed;z-index:11;top:0;left:0;width:var(--sidebar-width);flex-direction:column;align-items:flex-start;justify-content:center}.top .brand{padding:0 16px;white-space:nowrap}.top .preview{white-space:nowrap}}
+@media(max-width:699px){table,tbody,tr,td{display:block;width:100%}thead{position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden}tr{border:1px solid var(--line);border-radius:10px;margin:8px 0;padding:6px}td{display:flex;justify-content:space-between;gap:12px;text-align:left!important;border:0;overflow-wrap:anywhere}td[data-empty]{display:none}td:before{content:attr(data-label);color:var(--muted);font-weight:600;flex:0 0 38%}td[data-label=""]:before{display:none}td .cell{min-width:0}td[data-label=""] .cell{width:100%}td:first-child .cell{font-weight:700}}
 `;
