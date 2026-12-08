@@ -1,3 +1,4 @@
+import { AGENT_SKIPS } from '../catalog.ts';
 import { saveAuto } from './auto.ts';
 // Dashboard "Agents" tab: what each agent did, what waits for approval, and the controls (pause, autonomy, run now, kill switch).
 import { approvalCard } from '../views/approve.ts';
@@ -50,13 +51,15 @@ const effectsSection = (db: DatabaseSync, siteId: number): Html => {
     ${judged.length ? h`<div class="card" style="overflow-x:auto"><table><thead><tr><th>Post</th><th>Last change</th><th>Impressions/day</th><th>Clicks/day</th><th>vs untouched</th><th>Verdict</th></tr></thead><tbody>${judged.map((r) => h`<tr><td><a href="${r.url}" target="_blank" rel="noopener">${r.post}</a></td><td>${r.last}</td><td>${r.impressionsPerDay}</td><td>${r.clicksPerDay}</td><td>${r.vsUntouched?.toFixed(2)}x</td><td>${chip(tone(r.verdict), r.verdict)}</td></tr>`)}</tbody></table></div>` : h`<p class="muted small">${counts.measuring} still measuring.</p>`}`;
 };
 
-/** "Fix now": queue the fixer for the picked findings (or every open critical/warn one). It prepares a change; approval still decides what goes live. */
+/** "Fix now": queue the fixer for the picked findings (or every eligible open finding). It prepares a change; approval still decides what goes live. */
+export const fixableFindings = <T extends { rule_id: string }>(rows: T[]): T[] => rows.filter((f) => !AGENT_SKIPS.includes(f.rule_id));
+
 export function queueFix(db: DatabaseSync, siteId: number, picked: number[] | 'all'): string {
   const site = agentSites(db).find((x) => x.id === siteId);
   if (!site || !capable(site, 'fixer')) throw new Error('The fix agent is not enabled for this site yet.');
-  const open = db.prepare("SELECT id, severity FROM findings WHERE site_id = ? AND status = 'open' ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, id").all(siteId) as { id: number; severity: string }[];
-  const ids = (picked === 'all' ? open.filter((f) => f.severity !== 'info') : open.filter((f) => picked.includes(f.id))).map((f) => f.id);
-  if (!ids.length) throw new Error(picked === 'all' ? 'There is nothing to fix: no open critical or warning issues.' : 'Select at least one open issue first.');
+  const open = db.prepare("SELECT id, rule_id FROM findings WHERE site_id = ? AND status = 'open' ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, id").all(siteId) as { id: number; rule_id: string }[];
+  const ids = fixableFindings(picked === 'all' ? open : open.filter((f) => picked.includes(f.id))).map((f) => f.id);
+  if (!ids.length) throw new Error(picked === 'all' ? 'There is nothing to fix: no eligible open findings.' : 'Select at least one open issue first.');
   const batch = ids.slice(0, 40);
   void runAgent(db, 'fixer', site, null, { ids: batch });
   return `Fixer queued for ${batch.length} issue${batch.length === 1 ? '' : 's'}${ids.length > batch.length ? ` (the first 40 of ${ids.length}: click again when it finishes)` : ''}. It prepares the change in about 2 to 3 minutes and shows it under "Waiting for you" for you to approve.`;

@@ -23,6 +23,7 @@ import { postEffects, effectsSummary } from './effects.ts';
 import { fetchRankingUpdates } from './googleupdates.ts';
 import { audienceBrief, customerQuestions, seoPlaybook, segmentOf, TARGET } from './audience.ts';
 import { runClaude, runCodex, extractJson, type ClaudeResult, type CodexResult } from './runner.ts';
+import { AGENT_SKIPS } from '../catalog.ts';
 import { AGENT_SITES, pathAllowed, type AgentSite } from './sites.ts';
 import type { PostOpts } from './hooks.ts';
 import { checkDuplicateSentences, checkInternalLinks, nonProblem } from './accept.ts';
@@ -719,6 +720,11 @@ ${extra}`,
 
 
 // ---------- fixer ----------
+function rebuildFix(cfg: AgentSite, wt: string): string | null {
+  if (!cfg.regenerateFrom || !cfg.postEdit) return null;
+  try { cfg.postEdit(wt, { slug: '', improve: false, merge: null }); return null; }
+  catch (e) { return `post-edit step failed: ${String((e as any).stderr ?? (e as Error).message).slice(0, 1800)}`; }
+}
 export async function fixerHybridText(c: Ctx, o: { cfg: AgentSite; wt: string; list: any[]; picked: boolean }, override: Partial<HybridDeps> = {}): Promise<string> {
   c.progress?.('scouting');
   let scout: CodexResult;
@@ -730,11 +736,11 @@ export async function fixerHybridText(c: Ctx, o: { cfg: AgentSite; wt: string; l
   const scoutText = scout.ok ? scout.text : '';
   const planReplies: string[] = [];
   const planPrompt = fixerPlanPrompt({
-    siteUrl: c.site.url, priorFailure: c.priorFailure, neverWrite: o.cfg.neverWrite,
+    siteUrl: c.site.url, priorFailure: c.priorFailure, neverWrite: o.cfg.fixRules ? undefined : o.cfg.neverWrite,
     findings: o.list.map((f) => ({ id: f.id, rule: f.rule_id, severity: f.severity, subject: f.subject, message: f.message })),
     scout: scoutText || '(the scout found nothing; skip findings you cannot place with certainty)',
-    rules: o.cfg.rules, guides: guidesOf(o.cfg, 14000, o.wt), audience: audience(c),
-    allowedPathsNote: 'cualquier archivo del repo EXCEPTO pagos, checkout, emails, rutas de API, vercel.json, .env y package.json (están prohibidos)',
+    rules: o.cfg.fixRules ?? o.cfg.rules, guides: guidesOf(o.cfg, 14000, o.wt), audience: audience(c),
+    allowedPathsNote: o.cfg.fixPaths?.join(', ') ?? 'cualquier archivo del repo EXCEPTO pagos, checkout, emails, rutas de API, vercel.json, .env y package.json (están prohibidos)',
     picked: o.picked, derivedPaths: o.cfg.derivedPaths,
   });
   const defaults: HybridDeps = {
@@ -744,9 +750,10 @@ export async function fixerHybridText(c: Ctx, o: { cfg: AgentSite; wt: string; l
     patch: (p) => ask(c, { role: 'revise', prompt: p, cwd: tmpdir(), tools: [], maxTurns: 2, timeoutMs: 300_000 }),
     execute: (p) => runCodex({ prompt: p, cwd: o.wt, write: true, timeoutMs: 900_000 }),
     verify: () => {
-      const bad = changedFiles(o.wt).filter((f) => FORBIDDEN.test(f) && !pathAllowed(o.cfg.derivedPaths ?? [], f));
+      const bad = changedFiles(o.wt).filter((f) => !pathAllowed(o.cfg.derivedPaths ?? [], f) && (FORBIDDEN.test(f) || (o.cfg.fixPaths && !pathAllowed(o.cfg.fixPaths, f))));
       if (bad.length) return `forbidden files were changed, revert them: ${bad.join(', ')}`;
-      return typecheck(o.cfg);
+      const err = rebuildFix(o.cfg, o.wt);
+      return err ?? typecheck(o.cfg);
     },
     lintText: (texts) => lintPlanText(texts.join('\n\n'), o.cfg),
     lint: () => {
@@ -772,7 +779,7 @@ export async function fixerHybridText(c: Ctx, o: { cfg: AgentSite; wt: string; l
     },
     review: async (orders, diff, previousProblems): Promise<Review> => {
       const filtered = stripDerived(diff, o.cfg.derivedPaths);
-      const text = await ask(c, { role: 'review', prompt: reviewPrompt({ rules: o.cfg.rules, writerRules: '', audience: audienceBrief(new URL(c.site.url).hostname), facts: [], verified: [], orders, diff: filtered.diff, derivedNote: filtered.removed.join(', '), previousProblems }), cwd: tmpdir(), tools: [], maxTurns: 2, timeoutMs: 300_000 });
+      const text = await ask(c, { role: 'review', prompt: reviewPrompt({ rules: o.cfg.fixRules ?? o.cfg.rules, writerRules: '', audience: audienceBrief(new URL(c.site.url).hostname), facts: [], verified: [], orders, diff: filtered.diff, derivedNote: filtered.removed.join(', '), previousProblems }), cwd: tmpdir(), tools: [], maxTurns: 2, timeoutMs: 300_000 });
       const j = extractJson<{ ok?: boolean; blocking?: string[]; problems?: string[]; minor?: string[]; changeOrder?: unknown }>(text);
       const problems = (j.blocking ?? j.problems ?? []).map(String).filter((p) => !nonProblem(p));
       const minor = (j.minor ?? []).map(String);
@@ -787,7 +794,7 @@ export async function fixerHybridText(c: Ctx, o: { cfg: AgentSite; wt: string; l
   deps.revise = async (p) => stripOrderDerived(await originalRevise(p), o.cfg.derivedPaths);
   const plan = deps.plan;
   deps.plan = async (p) => { const reply = await plan(p); planReplies.push(reply); return reply; };
-  try { await runHybrid(deps, { planPrompt, rules: o.cfg.rules, allowedPaths: ['*'], apply: process.env.AGENT_APPLY === 'codex' ? 'codex' : 'code' }); }
+  try { await runHybrid(deps, { planPrompt, rules: o.cfg.fixRules ?? o.cfg.rules, allowedPaths: o.cfg.fixPaths ?? ['*'], apply: process.env.AGENT_APPLY === 'codex' ? 'codex' : 'code' }); }
   catch (e) {
     git(o.wt, 'reset', '--hard');
     git(o.wt, 'clean', '-fd', '-e', 'node_modules');
@@ -811,7 +818,7 @@ export const fixerAgent: AgentFn = async (c) => {
   const ids = c.args?.ids; // set when the owner picked findings in the dashboard ("Fix now"); the scheduled run takes the worst 25
   const cols = 'id, rule_id, severity, subject, message', order = "ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, id";
   const list = (ids?.length
-    ? c.db.prepare(`SELECT ${cols} FROM findings WHERE site_id = ? AND status = 'open' AND rule_id NOT IN ('links.orphan','links.few_contextual','snippet.blocked','robots.blocks_ai_search') AND id IN (${ids.map(() => '?').join(',')}) ${order} LIMIT 40`).all(c.site.id, ...ids)
+    ? c.db.prepare(`SELECT ${cols} FROM findings WHERE site_id = ? AND status = 'open' AND rule_id NOT IN (${AGENT_SKIPS.map(() => '?').join(',')}) AND id IN (${ids.map(() => '?').join(',')}) ${order} LIMIT 40`).all(c.site.id, ...AGENT_SKIPS, ...ids)
     : c.db.prepare(`SELECT ${cols} FROM findings WHERE site_id = ? AND status = 'open' AND severity IN ('critical','warn') ${order} LIMIT 25`).all(c.site.id)) as any[];
   if (!list.length) return ids ? 'those findings are no longer open' : 'no open critical/warn findings';
   if (!ids && (c.db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'fix' AND status = 'pending'").get(c.site.id) as { n: number }).n >= 1) return 'skipped: a fix batch is still waiting for approval';
@@ -824,14 +831,17 @@ export const fixerAgent: AgentFn = async (c) => {
     prompt: `Eres el agente corrector SEO de ${c.site.url}. Estos son los hallazgos abiertos del Watchdog (datos reales, cada uno con la URL afectada):
 ${JSON.stringify(list)}
 ${ids ? 'El dueño eligió estos hallazgos: corrige TODOS los que se puedan arreglar con seguridad, empezando por los críticos.' : 'Corrige en el código de este repo hasta 5 de ellos, empezando por los críticos.'} Prefiere cambios en contenido (src/content/**). Cambios mínimos, uno por hallazgo, sin refactors. Si un hallazgo no se puede arreglar con seguridad (hace falta dato que no tienes, o toca pagos/checkout/emails/rutas), sáltalo y di por qué. No ejecutes comandos.
-${cfg.rules}
+${cfg.fixRules ?? cfg.rules}
 Respeta el posicionamiento del brief (no cambies el enfoque de la marca, solo corrige lo técnico/SEO).${audience(c)}
 Responde SOLO con JSON: {"fixed":[ids],"skipped":[{"id":n,"reason":"..."}]}`,
   });
-  const files = changedFiles(wt);
+  let files = changedFiles(wt);
   if (!files.length) { git(wt, 'reset', '--hard'); return `no changes (${text.slice(0, 200)})`; }
+  const forbidden = files.filter((f) => !pathAllowed(cfg.derivedPaths ?? [], f) && (FORBIDDEN.test(f) || (cfg.fixPaths && !pathAllowed(cfg.fixPaths, f))));
+  const rebuild = forbidden.length ? null : rebuildFix(cfg, wt);
+  files = changedFiles(wt);
   const diff = git(wt, 'diff', '--cached');
-  const forbidden = files.filter((f) => FORBIDDEN.test(f) && !pathAllowed(cfg.derivedPaths ?? [], f)), err = typecheck(cfg), lint = lintAdded(diff, cfg.lintPaths, cfg.derivedPaths);
+  const err = rebuild ?? typecheck(cfg), lint = lintAdded(diff, cfg.lintPaths, cfg.derivedPaths);
   if (forbidden.length || err || lint.length) { git(wt, 'reset', '--hard'); throw new Error(`fix rejected by checks: ${[...forbidden.map((f) => `forbidden ${f}`), err ? `typecheck ${err.slice(0, 200)}` : '', ...lint].filter(Boolean).join('; ')}`); }
   const meta = (() => { try { return extractJson<{ fixed?: number[]; skipped?: unknown[] }>(text); } catch { return {} as { fixed?: number[]; skipped?: unknown[] }; } })();
   commit(wt, `seo(fix): ${meta.fixed?.length ?? files.length} watchdog findings\n\nFindings: ${(meta.fixed ?? []).join(', ')}`);

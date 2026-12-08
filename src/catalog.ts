@@ -1,3 +1,5 @@
+export const AGENT_SKIPS = ['snippet.blocked', 'robots.blocks_ai_search'];
+
 // Plain-language meaning of every rule and change: what it is, why it matters, what to do.
 // The dashboard and alerts read from here, so a non-SEO person can act on a finding.
 

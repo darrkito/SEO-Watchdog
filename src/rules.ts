@@ -80,7 +80,7 @@ export function crossRules(pages: Map<string, CrawledPage>, { hasSitemap, comple
     out.push({ rule: 'title.duplicate', severity: 'warn', subject: u, message: `Title shared with ${urls.length - 1} other page(s)`, evidence: urls.filter((x) => x !== u), ref: 'geo §9 (cannibalization)' });
 
   for (const [key, p] of pages) {
-    if (!ok(p)) continue;
+    if (!ok(p) || (p.ex.canonical && norm(p.ex.canonical) !== norm(p.ex.url))) continue;
     for (const h of p.ex.hreflang) {
       const tk = norm(h.href);
       if (!tk || tk === key || h.lang === 'x-default') continue;

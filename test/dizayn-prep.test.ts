@@ -92,3 +92,20 @@ test('two drafts made from the same base both publish: the second is re-applied 
   assert.equal(execFileSync('python3', [join(DIR, 'prep.py'), join(root, 'check')], { encoding: 'utf8' }).trim(), '{"added": [], "changed": []}');
   assert.equal(g(join(root, 'check'), 'status', '--porcelain').trim(), '', 'regenerating the published site changes nothing: it is consistent');
 });
+
+test('an existing page source edit rebuilds its HTML on retries', { skip, timeout: 700_000 }, async (t) => {
+  const { mkdtempSync, readFileSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const root = mkdtempSync(join(tmpdir(), 'dz-page-')), site = join(root, 'site');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync('git', ['clone', '-q', REPO, site]);
+  const source = join(site, '_src/p_home.py'), before = readFileSync(source, 'utf8');
+  const old = 'How much does SEO cost for a small business?', changed = 'What does small business SEO cost?';
+  assert.ok(before.includes(old));
+  writeFileSync(source, before.replace(old, changed));
+  py(join(DIR, 'prep.py'), site);
+  const html = readFileSync(join(site, 'dizaynseo.html'), 'utf8');
+  assert.ok(html.includes(changed));
+  py(join(DIR, 'prep.py'), site);
+  assert.equal(readFileSync(join(site, 'dizaynseo.html'), 'utf8'), html);
+});

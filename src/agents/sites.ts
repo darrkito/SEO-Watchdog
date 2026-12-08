@@ -36,6 +36,7 @@ export type AgentSite = {
   indexnowKey?: string;  // alternative: path (in the worktree) of the IndexNow key file; the watchdog submits the URLs itself
   typecheck: string[];   // command that must pass before anything is committed or pushed
   orderPaths?: string[]; // paths a hybrid work order may touch (the files the model-less steps generate are not listed here)
+  fixPaths?: string[];
   derivedPaths?: string[];
   unionPaths?: string[]; // append-only content files where two drafts add entries at the same spot
   contentPaths: string[]; // paths a post/fix may touch; a trailing * means "starts with"; anything else is refused
@@ -43,6 +44,7 @@ export type AgentSite = {
   regenerateFrom?: string[]; // generated-site repos: on a rebase conflict, re-apply the draft's changes under these paths on the latest main and regenerate
   lintPaths?: string[];   // when set, the copy lint (em-dashes, unverifiable claims) judges only these files: the rest is generated output
   rules: string;         // appended to every writer/fixer prompt
+  fixRules?: string;
   writerRules: string;   // writer only
   postBrief?: (o: BriefOpts) => string; // the task given to the writer for a new post, a merge or an improvement
   postContract?: (wt: string, slug: string) => string; // facts the validator will enforce, appended to the brief so the first plan already satisfies them
@@ -248,19 +250,20 @@ AGENT_SITES['dizaynseo.com'] = {
   ],
   guideFiles: [],
   factFiles: ['_src/config.py'],
-  clarity: { project: 'zppgj9zm66', leads: true }, short: 'dizaynseo', label: 'Dizayn SEO (dizaynseo.com)', capabilities: ['ai', 'crawl', 'collect', 'analyst', 'researcher', 'writer', 'improver'], lang: 'en', segments: false, listPosts: staticPosts, postFiles: () => ['_src/posts.py', '_src/posts_funnel.py', '_src/posts_agent.py'],
+  clarity: { project: 'zppgj9zm66', leads: true }, short: 'dizaynseo', label: 'Dizayn SEO (dizaynseo.com)', capabilities: ['ai', 'crawl', 'collect', 'analyst', 'researcher', 'writer', 'improver', 'fixer'], lang: 'en', segments: false, listPosts: staticPosts, postFiles: () => ['_src/posts.py', '_src/posts_funnel.py', '_src/posts_agent.py'],
   twin: { file: '_src/posts_es.py', key: 'en' },
-  pendingNote: "Posts are written into _src/posts_agent.py (or the post's own file when improving) and the generated files are rebuilt by dizayn/prep.py, a stand-in for the partner's missing generator that is checked against the committed output. The fixer is off for this site.",
+  pendingNote: "Posts are written into _src/posts_agent.py (or the post's own file when improving) and the generated files are rebuilt by dizayn/prep.py, a stand-in for the partner's missing generator that is checked against the committed output.",
   repo: '/home/darrkito/dizaynseo', worktree: '/home/darrkito/dizaynseo-agent-wt', remote: 'origin', liveBase: 'https://www.dizaynseo.com', deployCmd: ['/home/darrkito/deploy-dizaynseo.sh'], deployTokenEnv: 'DIZAYNSEO_VERCEL_TOKEN', liveTimeoutMin: 20,
   blogUrl: (s) => { const es = dizaynEsSlug(AGENT_SITES['dizaynseo.com'].worktree, s); return [`https://www.dizaynseo.com/blog/${s}`, ...(es ? [`https://www.dizaynseo.com/es/blog/${es}`] : [])]; }, typecheck: ['true'],
   indexnowKey: 'ffea521f6f9644fc9a526c6c23c1cdb4.txt',
   orderPaths: ['_src/posts_es.py', '_src/posts_agent.py', '_src/posts.py', '_src/posts_funnel.py'],
-  derivedPaths: ['es/*', 'api/_index.js', 'blog.html', 'blog/*', 'md/*', 'sitemap.xml', 'llms.txt', 'llms-full.txt', 'agent-tools.js', 'vercel.json'],
+  fixPaths: ['_src/posts_es.py', '_src/posts_agent.py', '_src/posts.py', '_src/posts_funnel.py', '_src/p_blog.py', '_src/p_blog_es.py', '_src/p_compare.py', '_src/p_es.py', '_src/p_es_services.py', '_src/p_home.py', '_src/p_industries.py', '_src/p_industries_es.py', '_src/p_pages.py', '_src/p_pages_es.py', '_src/p_services.py', '_src/p_start.py'],
+  derivedPaths: ['about.html', 'ai-visibility-checker.html', 'contact.html', 'dizaynseo.html', 'es.html', 'industries.html', 'pricing.html', 'privacy.html', 'rental-companies.html', 'services.html', 'start.html', 'terms.html', 'work.html', 'compare/*', 'industries/*', 'services/*', 'work/*', 'es/*', 'api/_index.js', 'blog.html', 'blog/*', 'md/*', 'sitemap.xml', 'llms.txt', 'llms-full.txt', 'agent-tools.js', 'vercel.json'],
   contentPaths: ['_src/posts_es.py', 'es/*', '_src/posts_agent.py', '_src/posts.py', '_src/posts_funnel.py', 'blog.html', 'blog/*', 'md/*', 'sitemap.xml', 'llms.txt', 'llms-full.txt', 'api/_index.js', 'agent-tools.js', 'vercel.json'],
   lowRiskPaths: [],
   regenerateFrom: ['_src'],
   unionPaths: ['_src/posts_agent.py', '_src/posts_es.py'], // two drafts both append at the end of these
-  lintPaths: ['_src/posts_es.py', '_src/posts_agent.py', '_src/posts.py', '_src/posts_funnel.py'],
+  lintPaths: ['_src/posts_es.py', '_src/posts_agent.py', '_src/posts.py', '_src/posts_funnel.py', '_src/p_*'],
   postEdit: dizaynPostEdit, validate: dizaynValidate,
   postContract: dizaynContract,
   postBrief: (o) => o.kind === 'improve' ? `Mejora el post EXISTENTE "${o.merge}" (no cambies su slug ni su URL; la fecha de actualización del sitio es global). Razones medidas por las que se revisa: ${o.why}. Corrige solo eso, en inglés: puedes quitar relleno y repeticiones (quedar más corto está bien); agrega algo solo si ayuda a decidir y puedes verificarlo; enlaces internos reales si faltan y title/desc si están fuera de rango. El post vive en _src/posts.py o _src/posts_funnel.py (busca su slug): edita solo su title, desc, lede y body. Conserva lo que ya funciona.
@@ -277,6 +280,7 @@ ${ES_TWIN}`,
 - Precios y condiciones: usa SOLO estos y solo cuando el tema lo pida: Starter Site $540 y Complete Site $1,200 (pago único); plan mensual Basic $99 y Complete $450 (incluye SEO y búsqueda con IA), mes a mes, sin mínimo; garantía de 90 días solo en el plan Complete (si las solicitudes no suben, el mes 4 es gratis). El dueño los marcó como hipótesis: no inventes otros precios, descuentos, plazos ni resultados de clientes que no estén ya publicados en el sitio.
 - Cifras de terceros solo con una fuente primaria que abriste, citada con L(...) y enlazada. Si no puedes verificarlo, déjalo fuera.
 - No toques config.py, lib.py, build.py, p_*.py ni ningún archivo generado (blog/, md/, sitemap.xml, llms*.txt, vercel.json, api/): prep.py los reconstruye.`,
+  fixRules: `Reglas del corrector: Mercado solo de Estados Unidos. No uses rayas largas (—), ni inventes precios, condiciones o afirmaciones. No menciones México, nearshore, pagos en cripto ni ventajas por la ubicación del equipo. Cambia solo títulos, meta descripciones y enlaces internos en _src/posts*.py y _src/p_*.py, nunca _src/p_pay.py. Cada cambio en inglés lleva el mismo cambio en su gemelo español. Nunca toques config.py, lib.py, build.py ni archivos generados. Si un arreglo necesita otro archivo, sáltalo y explica por qué.`,
   writerRules: `Reglas del redactor:
 - Cada H2 es <h2 id="clave-corta"> y contesta su encabezado en las primeras frases, sin relleno; las comparaciones van en tablas T(...); cada dato con cifra lleva su fuente.
 - Al menos 3 enlaces internos con ancla descriptiva (1 a 5 palabras) en el body: uno a /services/seo, /services/ai-search o /pricing, otro a /ai-visibility-checker y otro a un post existente (/blog/<slug>). Termina con <div class="callout"><p>...</p></div> que lleve al lector al paso siguiente.

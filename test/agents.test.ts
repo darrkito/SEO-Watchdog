@@ -139,15 +139,14 @@ test('audience segments: planners and individuals are targets; bulk wins over ge
   assert.ok(!TARGET.has('bulk') && !TARGET.has('labels'));
 });
 
-test('Fix now: needs a configured site and at least one open issue; "all" ignores info notes', async () => {
+test('Fix now: needs a configured site and at least one open issue', async () => {
   const { queueFix } = await import('../src/agents/page.ts');
   const db = openDb(join(process.env.WATCHDOG_DATA!, 'fix.db'));
   db.prepare("INSERT INTO sites (id, url) VALUES (7, 'https://other.example/'), (8, 'https://studioyume.mx/')").run();
   assert.throws(() => queueFix(db, 7, 'all'), /not enabled/);
   assert.throws(() => queueFix(db, 8, 'all'), /nothing to fix/);
   assert.throws(() => queueFix(db, 8, []), /Select at least one/);
-  db.prepare("INSERT INTO findings (site_id, rule_id, subject, severity, message) VALUES (8, 'r', 'u', 'info', 'm')").run();
-  assert.throws(() => queueFix(db, 8, 'all'), /nothing to fix/, 'info notes are not "issues to fix"');
+
 });
 
 test('paths: exact entries and trailing-* prefixes', async () => {
@@ -363,4 +362,20 @@ test('measuring finds latest eligible post changes and excludes an approval', as
   assert.deepEqual([...measuring(db, 1)], [['a', { changed: date(-2), until: date(40) }]]);
   assert.deepEqual([...measuring(db, 1, 2)], [['a', { changed: date(-10), until: date(32) }]]);
   db.close();
+});
+
+
+test('all sites enable the fixer and Dizayn fix paths exclude payment and config', async () => {
+  const { AGENT_SITES, pathAllowed } = await import('../src/agents/sites.ts');
+  for (const [site, cfg] of Object.entries(AGENT_SITES)) assert.ok(cfg.capabilities.includes('fixer'), site);
+  const paths = AGENT_SITES['dizaynseo.com'].fixPaths!;
+  for (const file of ['_src/p_home.py', '_src/posts_es.py']) assert.ok(pathAllowed(paths, file), file);
+  for (const file of ['_src/p_pay.py', '_src/config.py']) assert.ok(!pathAllowed(paths, file), file);
+});
+
+test('fix all includes info and excludes decisions', async () => {
+  const { fixableFindings } = await import('../src/agents/page.ts');
+  const { AGENT_SKIPS } = await import('../src/catalog.ts');
+  const rows = [{ rule_id: 'links.orphan', severity: 'info' }, ...AGENT_SKIPS.map((rule_id) => ({ rule_id, severity: 'warn' }))];
+  assert.deepEqual(fixableFindings(rows), [rows[0]]);
 });

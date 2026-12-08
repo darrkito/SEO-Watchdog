@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { openDb, addSite, DATA_DIR, type Site } from './db.ts';
 import { runSite } from './crawl.ts';
 import { alertText, sendAlert } from './alert.ts';
-import { ruleInfo, describeChange, RULES } from './catalog.ts';
+import { ruleInfo, describeChange, RULES, AGENT_SKIPS } from './catalog.ts';
 import { discover, activate, deactivate, addOwnCompetitor, candidates, type Candidate, type Profile } from './competitors.ts';
 import { findProperty } from './gsc.ts';
 import { resubmit } from './submit.ts';
@@ -146,7 +146,7 @@ function issuesTab(db: DatabaseSync, site: Site, trend: { at: string; critical: 
   const fixed = db.prepare("SELECT rule_id, subject, resolved_at FROM findings WHERE site_id = ? AND status = 'resolved' AND resolved_at >= datetime('now', '-14 days') ORDER BY resolved_at DESC LIMIT 15").all(site.id) as any[];
   const muted = groups(db, site.id, 'muted');
   const canFix = site.kind === 'own' && capable(site, 'fixer');
-  const openFixable = gs.filter((g) => g.severity !== 'info').reduce((a, g) => a + g.n, 0);
+  const openFixable = Math.min(40, gs.filter((g) => !AGENT_SKIPS.includes(g.rule_id)).reduce((a, g) => a + g.n, 0));
   return h`
     ${trend.length ? h`<div class="card">${trendChart(trend)}</div>` : ''}
     ${canFix && gs.length ? h`<form id="fixform" method="post" action="/site/${site.id}/fix"></form>
@@ -165,11 +165,14 @@ function issuesTab(db: DatabaseSync, site: Site, trend: { at: string; critical: 
 
 function issueCard(site: Site, g: Group, canFix = false): Html {
   const info = ruleInfo(g.rule_id);
+  const skipped = AGENT_SKIPS.includes(g.rule_id);
+  canFix = canFix && !skipped;
   const siteWide = g.items.length === 1 && g.items[0].subject === '';
   const shown = g.items.slice(0, 50);
   return h`<details class="card issue"${g.severity === 'critical' ? raw(' open') : ''}>
     <summary>${canFix ? h`<input type="checkbox" form="fixform" aria-label="Select every page with this issue" onclick="event.stopPropagation();this.closest('details').querySelectorAll('input[name=ids]').forEach(c=>c.checked=this.checked)">` : ''}${chip(g.severity)}<div><h3>${info.title}</h3><div class="why">${info.why}</div></div><span class="count">${siteWide ? 'whole site' : plural(g.n, 'page')}</span></summary>
     <div class="body">
+      ${skipped ? h`<p class="muted small">Your decision: the agent does not change this.</p>` : ''}
       ${info.fix ? h`<div class="fix"><b>How to fix:</b> ${info.fix}</div>` : ''}
       <ul class="urls">${shown.map((it) => h`<li>${canFix ? h`<input type="checkbox" form="fixform" name="ids" value="${it.id}" aria-label="Select this page">` : ''}<span class="u">${it.subject
         ? h`<a href="/site/${site.id}/page?url=${encodeURIComponent(it.subject)}">${pathOf(it.subject)}</a>` : 'Whole site'}<br><span class="m">${it.message}</span></span>
