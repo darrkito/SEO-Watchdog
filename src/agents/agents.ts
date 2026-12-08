@@ -1,3 +1,5 @@
+import { measuring } from './measuring.ts';
+export { measuring } from './measuring.ts';
 import { systemPrompt, EFFORT, MODEL, type Role } from './templates/roles.ts';
 import type { Stage } from './jobs.ts';
 // The fleet. Each agent = deterministic prep (SQL/git) + one `claude -p` call on the subscription + deterministic checks.
@@ -13,7 +15,7 @@ import { alertText, sendAlert } from '../alert.ts';
 import { battle } from '../gaps.ts';
 import { collect } from './collect.ts';
 import { aiAgent, aiSummary } from './ai.ts';
-import { blogScores } from './blogscore.ts';
+import { blogScores, blogTwins } from './blogscore.ts';
 import { postEffects, effectsSummary } from './effects.ts';
 import { fetchRankingUpdates } from './googleupdates.ts';
 import { audienceBrief, customerQuestions, seoPlaybook, segmentOf, TARGET } from './audience.ts';
@@ -361,7 +363,7 @@ Posts existentes: ${JSON.stringify(posts)}. Slugs en backlog: ${JSON.stringify(b
 ${c.cfg.research.context}
 ${c.cfg.research.priority}
 ${audienceBrief(new URL(c.site.url).hostname)}${customerQuestions(new URL(c.site.url).hostname)}
-Elige hasta 12 clusters que el cliente ideal buscaría antes de comprar o contratar. Omite búsquedas sobre cosas que el negocio no vende (por ejemplo entradas para eventos). No inventes consultas. Evita duplicar posts y usa merge:<slug> para ampliarlos.
+Elige hasta 12 clusters que el cliente ideal buscaría antes de comprar o contratar. Omite búsquedas sobre cosas que el negocio no vende (por ejemplo entradas para eventos). No inventes consultas. Evita duplicar posts y usa merge:<slug> para ampliarlos. No propongas un post por cada variación de la misma búsqueda: una necesidad, una página.
 ${c.cfg.rules}
 Clusters: ${JSON.stringify(shortlist.map((c) => ({ id: c.id, primary: c.primary, variants: c.members.map((m) => m.query), gscImpressions: c.gscImpressions, bestPosition: c.bestPosition, sources: c.sources })))}
 Responde SOLO con un arreglo JSON: [{"clusterId":"...","title":"...","slug":"kebab-case","action":"new"|"merge:<slug>","why":"máx 40 palabras","fit":true|false}]. fit indica si quien busca es un cliente potencial. fit debe ser false cuando la redacción o el idioma de la consulta indique que quien busca está fuera del mercado del sitio (por ejemplo, consultas en inglés o de dialecto extranjero para un negocio local mexicano), aunque tenga muchas impresiones.`;
@@ -384,12 +386,19 @@ Responde SOLO con un arreglo JSON: [{"clusterId":"...","title":"...","slug":"keb
     const reason = topicDropReason(evidence, score, min);
     recordTopicCandidate(c.db, c.site.id, evidence, score, reason); scored.push({ query: t.query, score, reason });
     if (reason) continue;
+    if (t.action === 'new') { const slug = coveredQuery(c.db, c.site, t.query); if (slug) t.action = `merge:${slug}`; }
     n += Number(ins.run(c.site.id, t.title, t.slug, t.query, t.action, `${t.why}\n${evidenceLine(evidence)}`, score, segmentOf(`${t.title} ${t.query}`), JSON.stringify(evidence)).changes);
   }
   const summary = `pool ${pool.length}; clusters ${clusters.length}; picked ${accepted.length}; ${researchFunnel(candidates, n, min, trends.paused)}; ${droppedSummary(scored)}`;
   c.log(summary);
   return summary;
 };
+
+export function coveredQuery(db: DatabaseSync, site: Site, query: string): string | undefined {
+  const rows = db.prepare("SELECT page, SUM(impressions) impressions FROM metrics WHERE site_id = ? AND source = 'gsc' AND date >= ? AND lower(query) = lower(?) GROUP BY rtrim(page, '/') HAVING SUM(impressions) >= 10 ORDER BY impressions DESC").all(site.id, new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10), query) as { page: string; impressions: number }[];
+  const posts = blogTwins(db, site);
+  for (const r of rows) { try { if (!/^\/(?:en\/)?blog\/[^/]+\/?$/.test(new URL(r.page).pathname)) continue; } catch { continue; } const post = posts.find((p) => p.urls.has(r.page.replace(/\/$/, ''))); if (post) return post.slug; }
+}
 
 // ---------- writer ----------
 /** The EN slug as the repo itself maps it (BLOG_SLUG_EN), not as the model claims it. */
@@ -410,19 +419,11 @@ function approvalFor(c: Ctx, kind: string, title: string, payload: object, diff:
   return Number(c.db.prepare('INSERT INTO approvals (site_id, agent, kind, title, payload_json, diff) VALUES (?, ?, ?, ?, ?, ?)').run(c.site.id, kind === 'post' ? 'writer' : 'fixer', kind, title, JSON.stringify(payload), diff).lastInsertRowid);
 }
 
-export function measuring(db: DatabaseSync, siteId: number, exceptApprovalId?: number): Map<string, { changed: string; until: string }> {
-  const rows = db.prepare("SELECT json_extract(payload_json, '$.slug') slug, COALESCE(decided_at, created_at) changed FROM approvals WHERE site_id = ? AND kind = 'post' AND status IN ('published', 'approved') AND id != ? AND datetime(COALESCE(decided_at, created_at)) >= datetime('now', '-42 days') ORDER BY datetime(COALESCE(decided_at, created_at)) DESC").all(siteId, exceptApprovalId ?? -1) as { slug: string | null; changed: string }[];
-  const out = new Map<string, { changed: string; until: string }>();
-  for (const r of rows) if (r.slug && !out.has(r.slug)) { const date = new Date(r.changed.replace(' ', 'T') + (r.changed.includes('T') ? '' : 'Z')); out.set(r.slug, { changed: date.toISOString().slice(0, 10), until: new Date(date.getTime() + 42 * 86_400_000).toISOString().slice(0, 10) }); }
-  return out;
-}
-
 /** Research search intent and focus on useful, verifiable information before writing. */
 export const MINI_AUDIT = `Antes de escribir: busca en la web la consulta principal y abre los 3 primeros resultados para entender qué necesita saber quien busca y qué les falta. No imites su longitud, sus encabezados ni cuántas veces repiten la palabra clave: no hay largo ideal. Escribe solo lo que ayuda a decidir, empieza por lo que solo este negocio puede decir (datos del repo: precios, tiempos, proceso, límites) y quita relleno y repeticiones. La consulta principal va de forma natural en title (<=60 caracteres), meta description (80 a 156), URL y H1. Mínimo 3 enlaces internos, al menos uno a la página que vende (producto o servicio) con ancla descriptiva de 1 a 5 palabras. Cada sección responde primero y explica después. FAQ solo si hay preguntas reales que el texto no contesta ya. Si algo no lo puedes verificar, déjalo fuera.`;
 
-type Draftable = { id: number | null; title: string; slug: string; query: string; why: string; action: string; improve?: boolean; reasons?: string[] };
+type Draftable = { id: number | null; title: string; slug: string; query: string; why: string; action: string; improve?: boolean; reasons?: string[]; improveAction?: 'retitle' | 'improve' };
 
-export const structuralOnly = (reasons: string[]): boolean => reasons.length > 0 && reasons.every((r) => /^(sin schema BlogPosting|title de |meta description de |\d+ H1 |solo \d+ enlaces internos|casi sin impresiones|posición media|sin clics)/.test(r));
 export const NO_RESEARCH = 'No se hizo investigación externa: esta mejora es estructural. No agregues afirmaciones factuales nuevas (cifras, normas, comparaciones); usa solo el TEXTO ACTUAL DEL POST y los DATOS AUTORIZADOS DEL REPO.';
 
 export const writerAgent: AgentFn = async (c) => {
@@ -447,9 +448,11 @@ export const improverAgent: AgentFn = async (c) => {
   if (c.db.prepare("SELECT 1 FROM approvals WHERE site_id = ? AND kind = 'post' AND status IN ('pending', 'approved') AND json_extract(payload_json, '$.slug') = ?").get(c.site.id, slug)) return `skipped: ${slug} already has a draft waiting or being published`;
   const row = blogScores(c.db, c.site).find((r) => r.slug === slug);
   if (!row) throw new Error(`no crawled blog post with slug ${slug}`);
-  if (!row.reasons.length) return `skipped: ${slug} has nothing measured to fix`;
-  return draftTopic(c, { id: null, title: row.title || slug, slug, query: row.topQuery ?? '', action: `merge:${slug}`, improve: true, reasons: row.reasons,
-    why: `${row.reasons.join('; ')}${row.impressions ? `. Search Console 90d: ${row.impressions} impresiones, ${row.clicks} clics, posición media ${row.position}` : '. Sin datos de búsqueda aún'}` }, mxNow().date);
+  if (!['retitle', 'improve', 'measuring'].includes(row.action)) return `skipped: ${slug}: ${row.action}`;
+  const underlying = row.action === 'measuring' ? blogScores(c.db, c.site, true).find((r) => r.slug === slug)! : row;
+  const improveAction = underlying.action === 'retitle' ? 'retitle' : 'improve';
+  return draftTopic(c, { id: null, title: row.title || slug, slug, query: row.topQuery ?? '', action: `merge:${slug}`, improve: true, improveAction, reasons: underlying.reasons,
+    why: `${underlying.reasons.join('; ')}${row.impressions ? `. Search Console 28d: ${row.impressions} impresiones, ${row.clicks} clics, posición media ${row.position}` : '. Sin datos de búsqueda aún'}` }, mxNow().date);
 };
 
 export function startDraft(c: Ctx, topic: Draftable, publishAt: string) {
@@ -462,7 +465,7 @@ export function startDraft(c: Ctx, topic: Draftable, publishAt: string) {
   const opts = { slug: merge ?? topic.slug, improve: !!topic.improve, merge };
   const briefBase = cfg.postBrief({ kind: topic.improve ? 'improve' : merge ? 'merge' : 'new', title: topic.title, slug: topic.slug, query: topic.query, why: topic.why, merge, publishAt });
   const contract = (topic.improve || merge) ? (cfg.postContract?.(wt, merge ?? topic.slug) ?? '') : '';
-  const brief = contract ? briefBase + '\n\n' + contract : briefBase;
+  const brief = (contract ? briefBase + '\n\n' + contract : briefBase) + (topic.improveAction === 'retitle' ? '\nCambia solo title / meta title / description en ambos idiomas y la fecha de modificación. No cambies el cuerpo. No investigues. ' + NO_RESEARCH : '');
   return { cfg, branch, wt, merge, opts, brief };
 }
 
@@ -476,6 +479,12 @@ export function makeVerify(cfg: AgentSite, wt: string, opts: PostOpts): () => st
   };
 }
 
+export function retitleLimit(diff: string, derived: string[] = []): string[] {
+  const filtered = stripDerived(diff, derived).diff, lines = addedLines(filtered);
+  const removed = filtered.split('\n').filter((l) => l.startsWith('-') && !l.startsWith('---')).length;
+  return Math.max(lines.length, removed) > 12 || lines.join('\n').length > 1500 ? ['retitle exceeds 12 added lines or 1500 added characters'] : [];
+}
+
 export async function finishDraft(c: Ctx, topic: Draftable, publishAt: string, s: { cfg: AgentSite; branch: string; wt: string; merge: string | null }, text: string, err: string | null, extra?: Record<string, unknown>): Promise<string> {
   const { cfg, branch, wt, merge } = s;
   const files = changedFiles(wt), diff = git(wt, 'diff', '--cached');
@@ -485,7 +494,7 @@ export async function finishDraft(c: Ctx, topic: Draftable, publishAt: string, s
     try { c.log(`status: ${git(wt, 'status', '--porcelain').slice(0, 600)}`); } catch { /* diagnostics only */ }
     try { c.log(`diff stat: ${git(wt, 'diff', 'HEAD', '--stat').slice(0, 600)}`); } catch { /* diagnostics only */ }
   }
-  const bad = [...(err ? [`checks: ${err.slice(0, 300)}`] : []), ...files.filter((f) => !pathAllowed(cfg.contentPaths, f) && !pathAllowed(cfg.derivedPaths ?? [], f)).map((f) => `touched forbidden file ${f}`), ...(files.length ? [] : ['no changes made']), ...lintAdded(diff, cfg.lintPaths, cfg.derivedPaths)];
+  const bad = [...(err ? [`checks: ${err.slice(0, 300)}`] : []), ...files.filter((f) => !pathAllowed(cfg.contentPaths, f) && !pathAllowed(cfg.derivedPaths ?? [], f)).map((f) => `touched forbidden file ${f}`), ...(files.length ? [] : ['no changes made']), ...lintAdded(diff, cfg.lintPaths, cfg.derivedPaths), ...(topic.improveAction === 'retitle' ? retitleLimit(diff, cfg.derivedPaths) : [])];
   if (bad.length) { git(wt, 'reset', '--hard'); throw new Error(`draft rejected by checks: ${bad.join('; ')}`); }
   const meta = extractJson<{ slug: string; enSlug?: string; claims?: unknown[] }>(text);
   commit(wt, `content(blog): ${topic.title}`);
@@ -535,8 +544,8 @@ export async function draftTopicHybrid(c: Ctx, topic: Draftable, publishAt: stri
   const { cfg, branch, wt, merge, opts, brief } = s;
   if (!cfg.orderPaths) throw new Error('this site has no orderPaths configured for hybrid mode');
   const host = new URL(c.site.url).hostname.replace(/^www\./, '');
-  const research = override.plan || process.env.AGENT_RESEARCH === '0' ? '' : topic.improve && structuralOnly(topic.reasons ?? []) ? NO_RESEARCH : await researchFor(c, topic, brief);
-  if (research === NO_RESEARCH) c.log('research skipped: structural improve');
+  const research = topic.improveAction === 'retitle' ? NO_RESEARCH : override.plan || process.env.AGENT_RESEARCH === '0' ? '' : await researchFor(c, topic, brief);
+  if (research === NO_RESEARCH) c.log('research skipped: retitle');
   const synced = syncWorktree(cfg, branch);
   c.log(`synced to ${cfg.remote}/main ${synced.head.slice(0, 7)}${synced.moved ? ' (moved)' : ''}`);
   const ranges = merge ? locatePost(cfg, wt, merge) : [];
@@ -545,7 +554,7 @@ export async function draftTopicHybrid(c: Ctx, topic: Draftable, publishAt: stri
   const links = linksOf(c.db, c.site.id);
   const planInput = {
     typeDefs, links,
-    brief, research, priorFailure: c.priorFailure, neverWrite: cfg.neverWrite, miniAudit: MINI_AUDIT, rules: cfg.rules, writerRules: cfg.writerRules, audience: audience(c),
+    brief, research, priorFailure: c.priorFailure, neverWrite: cfg.neverWrite, miniAudit: topic.improveAction === 'retitle' ? NO_RESEARCH : MINI_AUDIT, rules: cfg.rules, writerRules: cfg.writerRules, audience: audience(c),
     facts: factsOf(cfg, wt), guides: guidesOf(cfg, 14000, wt),
     example: exampleOf(cfg, wt), current: merge ? currentOf(cfg, wt, merge) : '',
     ranges: ranges.map((r) => ({ file: r.file, anchor: r.anchor, endAnchor: r.endAnchor, whole: r.whole })),
@@ -641,10 +650,10 @@ async function draftTopic(c: Ctx, topic: Draftable, publishAt: string): Promise<
   const synced = syncWorktree(cfg, branch);
   c.log(`synced to ${cfg.remote}/main ${synced.head.slice(0, 7)}${synced.moved ? ' (moved)' : ''}`);
   const run = (extra = '') => ask(c, {
-    cwd: wt, tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'WebSearch', 'WebFetch'], maxTurns: 45, timeoutMs: 1_800_000,
+    cwd: wt, tools: topic.improveAction === 'retitle' ? ['Read', 'Grep', 'Glob', 'Edit', 'Write'] : ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'WebSearch', 'WebFetch'], maxTurns: 45, timeoutMs: 1_800_000,
     prompt: `Eres el redactor de ${c.site.url}. ${brief}
-Trabaja SOLO editando archivos en este repo (no ejecutes comandos). Investiga en la web fuentes primarias para cualquier dato no comercial y cítalas en \`sources\` (o en la sección de fuentes del post) solo si abriste la página.
-${MINI_AUDIT}
+Trabaja SOLO editando archivos en este repo (no ejecutes comandos).
+${topic.improveAction === 'retitle' ? NO_RESEARCH : `Investiga en la web fuentes primarias para cualquier dato no comercial y cítalas en sources solo si abriste la página.\n${MINI_AUDIT}`}
 ${cfg.rules}
 ${cfg.writerRules}
 ${audience(c)}

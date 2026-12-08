@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { lintDetails, draftTopicHybrid, researchFor, researchPlanOptions, structuralOnly, factsOf, guidesOf, startDraft, git, LimitError, type Ctx } from '../src/agents/agents.ts';
+import { lintDetails, draftTopicHybrid, researchFor, researchPlanOptions, retitleLimit, factsOf, guidesOf, startDraft, git, LimitError, type Ctx } from '../src/agents/agents.ts';
 import { simulateOrder, type WorkOrder } from '../src/agents/orders.ts';
 import { openDb } from '../src/db.ts';
 
@@ -166,11 +166,11 @@ test('lintDetails reports added copy with locations, context, and a limit', () =
 });
 
 
-test('structuralOnly identifies structural improvement reasons', () => {
-  const reasons = ['sin schema BlogPosting', 'title de 80 caracteres (ideal 30 a 65)'];
-  assert.equal(structuralOnly(reasons), true);
-  assert.equal(structuralOnly([...reasons, 'solo 420 palabras (meta: 1000 o más)']), false);
-  assert.equal(structuralOnly([]), false);
+test('retitle limit accepts small metadata changes and rejects body rewrites', () => {
+  const diff = (lines: string[]) => `diff --git a/post.ts b/post.ts\n--- a/post.ts\n+++ b/post.ts\n${lines.map((s) => '+' + s).join('\n')}`;
+  assert.deepEqual(retitleLimit(diff(['title: new', 'description: new'])), []);
+  assert.ok(retitleLimit(diff(Array(13).fill('body'))).length);
+  assert.ok(retitleLimit(diff(['x'.repeat(1501)])).length);
 });
 
 test('research is cached by site, slug and kind; failures restore planner web tools', async (t) => {

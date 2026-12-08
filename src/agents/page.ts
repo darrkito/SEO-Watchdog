@@ -17,21 +17,22 @@ const SEG: Record<Segment, string> = { event: 'Event (target)', planner: 'Planne
 const blogSection = (db: DatabaseSync, s: Site, all: boolean, short: string): Html => {
   const rows = blogScores(db, s), done = measuring(db, s.id);
   const working = new Set(inFlight().filter((k) => k.startsWith(`improver:${s.id}:`)).map((k) => k.split(':').slice(2).join(':')));
-  const waiting = new Map((db.prepare("SELECT id, json_extract(payload_json, '$.slug') slug FROM approvals WHERE site_id = ? AND status = 'pending' AND title LIKE 'Improve:%'").all(s.id) as { id: number; slug: string }[]).map((r) => [r.slug, r.id]));
+  const waiting = new Map((db.prepare("SELECT id, json_extract(payload_json, '$.slug') slug FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'pending'").all(s.id) as { id: number; slug: string }[]).map((r) => [r.slug, r.id]));
   if (!rows.length) return h`<p class="muted small">No blog posts crawled yet.</p>`;
-  const tone = (n: number): Sev => (n >= 75 ? 'good' : n >= 55 ? 'warn' : 'critical');
-  const avg = Math.round(rows.reduce((a, r) => a + r.score, 0) / rows.length);
+  const labels = { retitle: 'Retitle', improve: "Add what's missing", competes: 'Merge (your call)', invisible: 'No traffic', measuring: 'Measuring', winner: 'Winner: leave it', leave: 'Leave it' } as const;
+  const counts = Object.entries(labels).map(([key, label]) => `${label}: ${rows.filter((r) => r.action === key).length}`).join(' · ');
   return h`<h2 id="blogs">Blog quality · ${new URL(s.url).hostname}</h2>
-    <p class="muted small">Score 0-100 per post (the owner's target customers are marked): structure (schema, title, description, H1, internal links) and Google visibility. Average ${avg}. One click sends a post to the writer, which fixes exactly the listed reasons and leaves a draft for you to approve.</p>
+    <p class="muted small">Retitle: improve the search result title and description. Add what's missing: fill gaps for a page on page two. Merge (your call): posts compete for the same query. No traffic: the post has fewer than 10 impressions. Measuring: a recent change needs time. Winner: leave it because it is working. Leave it: no change is needed now.</p>
+    <p class="muted small">${counts}</p>
     <div class="row" style="justify-content:flex-start;margin-bottom:10px">
-      <form method="post" action="/agents/improve-low"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="target" value="1"><button class="btn primary">Improve the 3 lowest event posts</button></form>
-      <form method="post" action="/agents/improve-low"><input type="hidden" name="site" value="${s.id}"><button class="btn">Improve the 3 lowest (any)</button></form></div>
-    <div class="card" style="overflow-x:auto"><table><thead><tr><th class="num">Score</th><th>Post</th><th>Speaks to</th><th>Why it scores low</th><th class="num">Google 90d</th><th></th></tr></thead><tbody>
-    ${(all ? rows : rows.slice(0, 25)).map((r) => h`<tr><td class="num">${chip(tone(r.score), String(r.score))}</td>
-      <td><a href="${r.url}" target="_blank" rel="noopener">${r.title}</a></td><td class="small">${TARGET.has(r.segment) ? chip('good', SEG[r.segment]) : SEG[r.segment]}</td><td class="small">${r.reasons.join('. ') || 'Nothing to fix'}</td>
+      <form method="post" action="/agents/improve-low"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="target" value="1"><button class="btn primary">Work on the 3 that need it most (target customers)</button></form>
+      <form method="post" action="/agents/improve-low"><input type="hidden" name="site" value="${s.id}"><button class="btn">Work on the 3 that need it most</button></form></div>
+    <div class="card" style="overflow-x:auto"><table><thead><tr><th>Action</th><th>Post</th><th>Speaks to</th><th>Why</th><th class="num">Google 28d</th><th></th></tr></thead><tbody>
+    ${(all ? rows : rows.slice(0, 25)).map((r) => h`<tr><td>${chip('info', labels[r.action])}</td>
+      <td><a href="${r.url}" target="_blank" rel="noopener">${r.title}</a></td><td class="small">${TARGET.has(r.segment) ? chip('good', SEG[r.segment]) : SEG[r.segment]}</td><td class="small">${r.reasons.join('. ')}${r.rivals.length ? ` · ${r.rivals.join(', ')}` : ''}</td>
       <td class="num small">${r.impressions ? `${r.impressions} views · ${r.clicks} clicks` : '-'}</td>
-      <td>${working.has(r.slug) ? chip('info', 'Working on it…') : waiting.has(r.slug) ? h`<a class="small" href="#approval-${waiting.get(r.slug)}">Draft waiting for you ↓</a>` : h`${done.has(r.slug) ? h`<span class="muted small">Changed ${done.get(r.slug)!.changed}, measuring until ${done.get(r.slug)!.until}</span>` : ''}<form method="post" action="/agents/improve"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="slug" value="${r.slug}"><button class="btn link">${done.has(r.slug) ? 'Improve anyway' : 'Improve'}</button></form>`}</td></tr>`)}
-    </tbody></table>${rows.length > 25 ? h`<p class="muted small">${all ? `Showing all ${rows.length}.` : `Showing the 25 lowest of ${rows.length}.`} <a href="/agents/${short}?${all ? '' : 'all=1'}#blogs">${all ? 'Show only the 25 lowest' : `Show all ${rows.length}`}</a></p>` : ''}</div>`;
+      <td>${working.has(r.slug) ? chip('info', 'Working on it…') : waiting.has(r.slug) ? h`<a class="small" href="#approval-${waiting.get(r.slug)}">Draft waiting for you ↓</a>` : ['retitle', 'improve', 'measuring'].includes(r.action) ? h`${done.has(r.slug) ? h`<span class="muted small">Changed ${done.get(r.slug)!.changed}, measuring until ${done.get(r.slug)!.until}</span>` : ''}<form method="post" action="/agents/improve"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="slug" value="${r.slug}"><button class="btn link">${r.action === 'measuring' ? 'Improve anyway' : r.action === 'retitle' ? 'Rewrite title' : "Add what's missing"}</button></form>` : ''}</td></tr>`)}
+    </tbody></table>${rows.length > 25 ? h`<p class="muted small">${all ? `Showing all ${rows.length}.` : `Showing the first 25 of ${rows.length}.`} <a href="/agents/${short}?${all ? '' : 'all=1'}#blogs">${all ? 'Show only the first 25' : `Show all ${rows.length}`}</a></p>` : ''}</div>`;
 };
 
 const effectsSection = (db: DatabaseSync, siteId: number): Html => {
@@ -222,12 +223,12 @@ export function agentsPost(db: DatabaseSync, action: string, form: URLSearchPara
   }
   if (action === 'improve' || action === 'improve-low') {
     const s = agentSites(db).find((x) => x.id === site); if (!s || !capable(s, 'improver')) throw new Error('Post improvement is not enabled for this site.');
-    const rows = blogScores(db, s), done = measuring(db, s.id);
+    const rows = blogScores(db, s);
     const waiting = new Set((db.prepare("SELECT json_extract(payload_json, '$.slug') slug FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'pending'").all(s.id) as { slug: string }[]).map((r) => r.slug));
     const working = new Set(inFlight().filter((k) => k.startsWith(`improver:${s.id}:`)).map((k) => k.split(':').slice(2).join(':')));
     const onlyTarget = form.get('target') === '1';
-    const slugs = action === 'improve' ? [form.get('slug') ?? ''] : rows.filter((r) => r.reasons.length > 0 && !done.has(r.slug) && !waiting.has(r.slug) && !working.has(r.slug) && (!onlyTarget || TARGET.has(r.segment))).slice(0, 3).map((r) => r.slug);
-    if (!slugs.length) throw new Error('No posts match: they are all improved or in progress.');
+    const slugs = action === 'improve' ? [form.get('slug') ?? ''] : rows.filter((r) => ['retitle', 'improve'].includes(r.action) && !waiting.has(r.slug) && !working.has(r.slug) && (!onlyTarget || TARGET.has(r.segment))).slice(0, 3).map((r) => r.slug);
+    if (!slugs.length) throw new Error('No posts need title or content work, or they already have drafts or are in progress.');
     if (slugs.some((x) => !rows.some((r) => r.slug === x))) throw new Error('That post is not in the latest crawl.');
     for (const slug of slugs) void runAgent(db, 'improver', s, null, { slug });
     if (isPaused(db)) return `Saved in the queue (${slugs.length} post${slugs.length === 1 ? '' : 's'}). The fleet is paused, so they start when you press Resume.`;

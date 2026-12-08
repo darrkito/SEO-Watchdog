@@ -127,19 +127,6 @@ test('worktree + publish plumbing on a throwaway repo: draft stays off main unti
   assert.equal(g(wt2, 'status', '--porcelain'), '', 'rebase aborted, worktree clean');
 });
 
-test('blog score uses measured structure and visibility, not length or FAQ', async () => {
-  const { scorePost } = await import('../src/agents/blogscore.ts');
-  const link = (n: number) => Array.from({ length: n }, (_, i) => `https://x.mx/blog/p${i}`);
-  const thin = scorePost({ title: 'Corto', meta_description: 'x', h1: ['a'], word_count: 380, faq_questions: [], jsonld_types: ['BlogPosting'], links: link(2) }, { impressions: 0, clicks: 0, position: 0 }, 'x.mx');
-  assert.ok(thin.score < 35, String(thin.score));
-  assert.ok(thin.reasons.includes('sin clics en 90 días'));
-  assert.ok(!thin.reasons.some((r) => /palabras|FAQ/.test(r)));
-  assert.equal(thin.score, 18);
-  const good = scorePost({ title: 'Un título de longitud adecuada para buscadores', meta_description: 'd'.repeat(140), h1: ['a'], word_count: 1600, faq_questions: ['q'], jsonld_types: ['BlogPosting'], links: link(10) }, { impressions: 80, clicks: 4, position: 6 }, 'x.mx');
-  assert.equal(good.score, 100); assert.deepEqual(good.reasons, []);
-  assert.equal(scorePost({ title: 'Un título de longitud adecuada para buscadores', meta_description: 'd'.repeat(140), h1: ['a'], word_count: 1600, faq_questions: ['q'], jsonld_types: ['BlogPosting'], links: link(10) }, null, 'x.mx').score, 100, 'without Search Console the structure score is scaled to 100');
-});
-
 test('audience segments: planners and individuals are targets; bulk wins over generic event words', async () => {
   const { segmentOf, TARGET } = await import('../src/agents/audience.ts');
   assert.equal(segmentOf('proveedores para wedding planner guadalajara'), 'planner');
