@@ -11,13 +11,13 @@ test('layout only polls when requested and redirects stay on this app', () => {
   assert.doesNotMatch(layout('Test', h`hello`), /fetch\(location.href/);
   for (const html of [layout('Test', h`hello`), layout('Test', h`hello`, { refresh: 6 })]) new Function(html.match(/<script>([\s\S]*)<\/script>/)![1]);
   assert.match(layout('Test', h`hello`, { refresh: 6 }), /fetch\(location.href/);
-  assert.equal(agentReturnPath('http://evil.test/approve', 'localhost:4321'), '/agents');
+  assert.equal(agentReturnPath('http://evil.test/approve', 'localhost:4321'), '/sites');
   assert.equal(agentReturnPath('http://localhost:4321/site/4?tab=issues', 'localhost:4321'), '/site/4?tab=issues');
 });
 
 test('preview serves routes and assets while refusing actions', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'watchdog-preview-'));
-  const setup = spawn(process.execPath, ['--input-type=module', '-e', "const {openDb}=await import('./src/db.ts');openDb().close()"], { env: { ...process.env, WATCHDOG_DATA: dir }, stdio: 'ignore' });
+  const setup = spawn(process.execPath, ['--input-type=module', '-e', `const {openDb}=await import('./src/db.ts');const db=openDb();db.exec("INSERT INTO sites (id,url) VALUES (1,'https://luvory.com.mx'),(2,'https://example.com')");db.close()`], { env: { ...process.env, WATCHDOG_DATA: dir }, stdio: 'ignore' });
   await new Promise<void>((resolve, reject) => setup.on('exit', c => c === 0 ? resolve() : reject(Error(`setup ${c}`))));
   const port = 23000 + Math.floor(Math.random() * 20000);
   const server = spawn(process.execPath, ['src/cli.ts', 'serve', '--preview'], { env: { ...process.env, WATCHDOG_DATA: dir, PORT: String(port) }, stdio: 'pipe' });
@@ -25,6 +25,8 @@ test('preview serves routes and assets while refusing actions', async (t) => {
     await new Promise<void>((resolve, reject) => { server.stdout.on('data', () => resolve()); server.stderr.on('data', data => { if (String(data).includes('Error:')) reject(Error(String(data))); }); server.on('exit', c => reject(Error(`server ${c}`))); setTimeout(() => reject(Error('server did not start')), 30000).unref(); });
     const base = `http://127.0.0.1:${port}`;
     for (const path of ['/', '/sites', '/approve', '/activity', '/settings']) { const r = await fetch(base + path); assert.equal(r.status, 200, path); assert.match(await r.text(), /Preview/); }
+    for (const id of [1, 2]) for (const tab of ['overview','content','issues','competitors','settings','changes','checks','pages','win']) { const r = await fetch(`${base}/site/${id}?tab=${tab}`); assert.equal(r.status, 200, `${id} ${tab}`); }
+    for (const [path, target] of [['/agents?ok=done', '/sites?ok=done'], ['/agents/luvory?ok=done', '/site/1?ok=done'], ['/agents/luvory?topics=all&err=bad', '/site/1?topics=all&err=bad&tab=content']]) { const r = await fetch(base + path, { redirect: 'manual' }); assert.equal(r.status, 303); assert.equal(r.headers.get('location'), target); }
     const post = await fetch(base + '/agents/run', { method: 'POST' }); assert.equal(post.status, 403); assert.match(await post.text(), /preview mode: actions are disabled/);
     for (const [path, type] of [['/manifest.webmanifest', 'application/manifest+json'], ['/assets/icon-192.png', 'image/png'], ['/assets/icon-512.png', 'image/png'], ['/assets/apple-touch-icon.png', 'image/png']]) { const r = await fetch(base + path); assert.equal(r.status, 200); assert.ok(r.headers.get('content-type')?.startsWith(type)); }
     assert.equal((await fetch(base + '/assets/unknown.png')).status, 404);

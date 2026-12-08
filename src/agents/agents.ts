@@ -523,7 +523,7 @@ export async function finishDraft(c: Ctx, topic: Draftable, publishAt: string, s
   const enSlug = enSlugFor(cfg, slug, meta.enSlug);
   const id = approvalFor(c, 'post', `${topic.improve ? 'Improve' : merge ? 'Update' : 'New post'}: ${topic.title}`, { branch, slug, enSlug, topicId: topic.id ?? null, publishAt, files, claims: meta.claims ?? [], urls: cfg.blogUrl(slug, enSlug), marker: pickMarker(diff), ...extra }, diff);
   if (topic.id) c.db.prepare("UPDATE topics SET status = 'drafted' WHERE id = ?").run(topic.id);
-  await sendAlert(`✍️ Borrador listo para aprobar: ${topic.title} (${topic.improve ? 'mejora de post existente' : 'publicar ' + publishAt}). Revisa en el dashboard: /agents`);
+  await sendAlert(`✍️ Borrador listo para aprobar: ${topic.title} (${topic.improve ? 'mejora de post existente' : 'publicar ' + publishAt}). Revisa en el dashboard: /approve`);
   return `draft #${id} "${topic.title}" for ${publishAt}: ${files.length} files`;
 };
 
@@ -839,7 +839,7 @@ Responde SOLO con JSON: {"fixed":[ids],"skipped":[{"id":n,"reason":"..."}]}`,
   const low = lowRiskOnly(remaining, cfg.lowRiskPaths);
   if (autoFixAllowed(autonomy, remaining, cfg.lowRiskPaths)) { pushAndVerify(cfg, []); void deployAfterPush(cfg); return `pushed ${remaining.length} low-risk files (${fixed.length} findings)${heldNote}`; }
   const id = approvalFor(c, 'fix', `Fix ${held.length ? remaining.length : meta.fixed?.length ?? remaining.length} findings (${remaining.length} files${low ? '' : ', touches code outside content'})`, { branch, files: remaining, fixed, skipped: meta.skipped ?? [], urls: [], ...(held.length ? { held } : {}) }, held.length ? git(wt, 'diff', 'HEAD~1', 'HEAD') : diff);
-  await sendAlert(`🔧 Lote de correcciones listo para aprobar (#${id}, ${remaining.length} archivos). Revisa en el dashboard: /agents`);
+  await sendAlert(`🔧 Lote de correcciones listo para aprobar (#${id}, ${remaining.length} archivos). Revisa en el dashboard: /approve`);
   return `fix batch approval #${id}: ${remaining.length} files${heldNote}`;
 };
 

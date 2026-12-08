@@ -88,6 +88,8 @@ export function layout(title: string, body: Html, opts: { refresh?: number } = {
 const SCRIPT = `
 function labelTables(root=document){root.querySelectorAll('table').forEach(t=>{const heads=[...t.querySelectorAll('thead th')].map(x=>x.textContent.trim());t.querySelectorAll('tbody tr').forEach(r=>[...r.cells].forEach((c,i)=>{c.dataset.label=i?heads[i]||'':'';if(!c.dataset.wrapped){c.toggleAttribute('data-empty',!c.textContent.trim()&&!c.children.length);const cell=document.createElement('div');cell.className='cell';cell.append(...c.childNodes);c.append(cell);c.dataset.wrapped='true'}}))})}
 labelTables();
+if(location.pathname.startsWith('/site/') && ['#blogs','#topics','#selling'].includes(location.hash) && (!new URLSearchParams(location.search).has('tab') || location.hash==='#selling' && new URLSearchParams(location.search).get('tab')!=='overview')){const u=new URL(location.href);u.searchParams.set('tab',location.hash==='#selling'?'overview':'content');location.replace(u.href)}
+document.querySelector('.tabs .on')?.scrollIntoView({block:'nearest',inline:'nearest'});
 const path=location.pathname, place=path.startsWith('/site/')||/^\\/agents\\/[a-z]+$/.test(path)?'/sites':['/sites','/approve','/activity','/settings'].includes(path)?path:'/';
 document.querySelectorAll('.app-nav a').forEach(a=>{if(a.dataset.place===place)a.setAttribute('aria-current','page')});
 const params=new URLSearchParams(location.search), flash=params.get('err')||params.get('ok')||params.get('msg');
@@ -168,7 +170,7 @@ details>summary{cursor:pointer}
 .comp{display:flex;flex-direction:column;gap:6px}.comp form,.acts form{display:inline}.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:flex-end}
 form.inline select{padding:4px 6px;font-size:13px;max-width:180px}
 form.stack{display:flex;flex-direction:column;gap:10px;margin-top:10px}form.stack label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-2)}
-.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}textarea{resize:vertical}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}textarea{resize:vertical}textarea[name=answer]{width:100%}.site-actions{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}.site-actions .btn{min-height:52px}.site-actions form{margin:0}@media(max-width:699px){.site-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.site-actions>:last-child:nth-child(odd){grid-column:1 / -1}.site-actions .btn{width:100%;min-height:44px;padding:6px 8px}.site-stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.site-stats .stat{padding:8px}.site-stats .stat .v{font-size:18px}.site-stats .stat .k{font-size:11px;line-height:1.3}}
 .kw{display:inline-flex;align-items:center;gap:4px;margin:0 10px 4px 0}
 ol.actions{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:10px;counter-reset:a}ol.actions li{counter-increment:a;position:relative;padding-left:48px}
 ol.actions li::before{content:counter(a);position:absolute;left:16px;top:16px;font-weight:650;color:var(--muted)}ol.actions .fix{margin:8px 0 4px}

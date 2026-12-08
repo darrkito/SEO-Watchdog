@@ -35,8 +35,8 @@ const blogSection = (db: DatabaseSync, s: Site, all: boolean, short: string): Ht
     ${(all ? rows : rows.slice(0, 25)).map((r) => h`<tr><td>${chip('info', labels[r.action])}</td>
       <td><a href="${r.url}" target="_blank" rel="noopener">${r.title}</a></td><td class="small">${TARGET.has(r.segment) ? chip('good', SEG[r.segment]) : SEG[r.segment]}</td><td class="small">${r.reasons.join('. ')}${r.rivals.length ? ` · ${r.rivals.join(', ')}` : ''}</td>
       <td class="num small">${r.impressions ? `${r.impressions} views · ${r.clicks} clicks` : '-'}</td>
-      <td>${working.has(r.slug) ? chip('info', 'Working on it…') : waiting.has(r.slug) ? h`<a class="small" href="#approval-${waiting.get(r.slug)}">Draft waiting for you ↓</a>` : ['retitle', 'improve', 'measuring'].includes(r.action) ? h`${done.has(r.slug) ? h`<span class="muted small">Changed ${done.get(r.slug)!.changed}, measuring until ${done.get(r.slug)!.until}</span>` : ''}<form method="post" action="/agents/improve"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="slug" value="${r.slug}"><button class="btn link">${r.action === 'measuring' ? 'Improve anyway' : r.action === 'retitle' ? 'Rewrite title' : "Add what's missing"}</button></form>` : ''}</td></tr>`)}
-    </tbody></table>${rows.length > 25 ? h`<p class="muted small">${all ? `Showing all ${rows.length}.` : `Showing the first 25 of ${rows.length}.`} <a href="/agents/${short}?${all ? '' : 'all=1'}#blogs">${all ? 'Show only the first 25' : `Show all ${rows.length}`}</a></p>` : ''}</div>`;
+      <td>${working.has(r.slug) ? chip('info', 'Working on it…') : waiting.has(r.slug) ? h`<a class="small" href="/approve#approval-${waiting.get(r.slug)}">Draft waiting for you ↓</a>` : ['retitle', 'improve', 'measuring'].includes(r.action) ? h`${done.has(r.slug) ? h`<span class="muted small">Changed ${done.get(r.slug)!.changed}, measuring until ${done.get(r.slug)!.until}</span>` : ''}<form method="post" action="/agents/improve"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="slug" value="${r.slug}"><button class="btn link">${r.action === 'measuring' ? 'Improve anyway' : r.action === 'retitle' ? 'Rewrite title' : "Add what's missing"}</button></form>` : ''}</td></tr>`)}
+    </tbody></table>${rows.length > 25 ? h`<p class="muted small">${all ? `Showing all ${rows.length}.` : `Showing the first 25 of ${rows.length}.`} <a href="/site/${s.id}?tab=content${all ? '' : '&all=1'}#blogs">${all ? 'Show only the first 25' : `Show all ${rows.length}`}</a></p>` : ''}</div>`;
 };
 
 const effectsSection = (db: DatabaseSync, siteId: number): Html => {
@@ -96,44 +96,15 @@ const runsList = (db: DatabaseSync, siteId?: number): Html => {
 
 const decidedList = (db: DatabaseSync, siteId?: number): Html | '' => {
   const done = (siteId == null ? db.prepare("SELECT * FROM approvals WHERE status != 'pending' ORDER BY id DESC LIMIT 8").all() : db.prepare("SELECT * FROM approvals WHERE status != 'pending' AND site_id = ? ORDER BY id DESC LIMIT 8").all(siteId)) as any[];
-  return done.length ? h`<h2>Decided</h2><div class="card"><ul class="urls">${done.map((a) => h`<li><span class="u">${a.title}<br><span class="m">${a.note ?? ''}</span></span>${chip(a.status === 'published' ? 'good' : a.status === 'failed' ? 'critical' : 'info', a.status)}</li>`)}</ul></div>` : '';
+  const live = (a: any) => { try { const u = JSON.parse(a.payload_json)?.urls?.[0]; return typeof u === 'string' && /^https?:\/\//.test(u) ? u : ''; } catch { return ''; } };
+  return done.length ? h`<h2>Published and decided</h2><div class="card"><ul class="urls">${done.map((a) => h`<li><span class="u">${a.title} ${live(a) ? h`<a href="${live(a)}" target="_blank" rel="noopener">Open live ↗</a>` : ''}<br><span class="m">${a.note ?? ''}</span></span>${chip(a.status === 'published' ? 'good' : a.status === 'failed' ? 'critical' : 'info', a.status)}</li>`)}</ul></div>` : '';
 };
-
-/** Overview of the whole fleet: global controls, everything waiting for approval, one card per site, and token usage. */
-export function agentsPage(db: DatabaseSync, msg?: { error?: string; ok?: string }): string {
-  const sites = agentSites(db);
-  const pending = db.prepare("SELECT * FROM approvals WHERE status = 'pending' ORDER BY id DESC").all() as any[];
-  const week = db.prepare("SELECT agent, COUNT(*) runs, SUM(tokens_in) tin, SUM(tokens_out) tout, ROUND(SUM(cost_usd),2) cost, SUM(status != 'ok') bad FROM agent_runs WHERE started_at >= datetime('now', '-7 days') GROUP BY agent").all() as any[];
-  const nameOf = (id: number) => { const s = sites.find((x) => x.id === id); return s ? cfgOf(s)?.short : undefined; };
-  const card = (s: Site) => {
-    const cfg = cfgOf(s)!, c = (q: string) => (db.prepare(q).get(s.id) as { n: number }).n;
-    const questions = c("SELECT COUNT(*) n FROM questions WHERE site_id = ? AND status = 'open'");
-    const last = db.prepare("SELECT * FROM agent_runs WHERE site_id = ? AND status != 'running' ORDER BY id DESC LIMIT 1").get(s.id) as any;
-    return h`<a class="card site-card" href="/agents/${cfg.short}"><div class="row"><span class="host">${cfg.label}</span></div>
-      <div class="verdict">${c("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND status = 'pending'") ? chip('warn', `${c("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND status = 'pending'")} waiting for you`) : chip('good', 'Nothing waiting')}
-        ${c("SELECT COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity != 'info'")} open issues ${questions ? ` · ${questions} questions` : ''}</div>
-      <div class="muted small">Last run: ${last ? `${LABEL[last.agent] ?? last.agent} ${last.status} ${ago(last.finished_at ?? last.started_at)}` : 'never'} · agents on: ${cfg.capabilities.filter((a) => ALL_AGENTS.includes(a)).length}</div></a>`;
-  };
-  return layout('Agents', h`<p class="small"><a href="/">← All sites</a></p>
-    <h1>Agents</h1>
-    <p class="muted">Run on your Claude subscription, never the API. One job at a time, lowest CPU priority. Each site has its own page.</p>
-    ${msg?.error ? h`<div class="banner warn">${msg.error}</div>` : ''}${msg?.ok ? h`<div class="banner info">${msg.ok}</div>` : ''}
-    ${workingBanner(db)}${killCard(db)}
-    <h2>Sites</h2><div class="grid-sites">${sites.map(card)}</div>
-    <h2>Waiting for you${pending.length ? ` (${pending.length})` : ''}</h2>
-    ${pending.length ? pending.map((a) => approvalCard(db, a, nameOf(a.site_id))) : h`<div class="card empty">Nothing to approve.</div>`}
-    <h2>Usage, last 7 days</h2>
-    <div class="card" style="overflow-x:auto">${week.length ? h`<table><thead><tr><th>Agent</th><th class="num">Runs</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">List-price value</th><th class="num">Not ok</th></tr></thead><tbody>
-      ${week.map((w) => h`<tr><td>${LABEL[w.agent] ?? w.agent}</td><td class="num">${w.runs}</td><td class="num">${fmt(w.tin)}</td><td class="num">${fmt(w.tout)}</td><td class="num">${LLM_AGENTS.has(w.agent) ? `$${w.cost}` : '-'}</td><td class="num">${w.bad || ''}</td></tr>`)}</tbody></table>
-      <p class="muted small">Subscription usage: nothing is billed per token. "List-price value" is what the same tokens would cost on the API, to compare weeks.</p>` : h`<p class="muted small">No runs yet.</p>`}</div>
-    ${runsList(db)}${decidedList(db)}`, { refresh: inFlight().length ? 6 : undefined });
-}
 
 export function fleetPage(db: DatabaseSync, msg?: { error?: string; ok?: string }): string {
   const flash = h`${msg?.error ? h`<div class="banner warn">${msg.error}</div>` : ''}${msg?.ok ? h`<div class="banner info">${msg.ok}</div>` : ''}`;
   const week = db.prepare("SELECT agent, COUNT(*) runs, SUM(tokens_in) tin, SUM(tokens_out) tout, ROUND(SUM(cost_usd),2) cost, SUM(status != 'ok') bad FROM agent_runs WHERE started_at >= datetime('now', '-7 days') GROUP BY agent").all() as any[];
-  const jobs = listJobs(db).waiting;
-  return layout('Activity', h`<h1>Activity</h1>${flash}${workingBanner(db)}<h2>Queue</h2><div class="card">${jobs.length ? jobs.map(j => h`<p>${j.label}${j.note ? ` · ${j.note}` : ''}</p>`) : h`<p class="muted">Nothing waiting.</p>`}</div>${runsList(db)}${decidedList(db)}<h2>Usage, last 7 days</h2><div class="card">${week.length ? h`<table><thead><tr><th>Agent</th><th>Runs</th><th>Tokens in</th><th>Tokens out</th><th>List-price value</th><th>Not ok</th></tr></thead><tbody>${week.map(w => h`<tr><td>${LABEL[w.agent] ?? w.agent}</td><td>${w.runs}</td><td>${fmt(w.tin)}</td><td>${fmt(w.tout)}</td><td>${LLM_AGENTS.has(w.agent) ? `$${w.cost}` : '-'}</td><td>${w.bad || ''}</td></tr>`)}</tbody></table><p class="muted small">Subscription usage: nothing is billed per token. List-price value compares API costs.</p>` : h`<p class="muted small">No runs yet.</p>`}</div>`, { refresh: inFlight().length ? 6 : undefined });
+  const { waiting: jobs, failed } = listJobs(db);
+  return layout('Activity', h`<h1>Activity</h1>${flash}${workingBanner(db)}<h2>Queue</h2>${killCard(db)}<div class="card">${jobs.length ? jobs.map(j => h`<p>${j.label}${j.note ? ` · ${j.note}` : ''}</p>`) : h`<p class="muted">Nothing waiting.</p>`}</div>${failed.length ? h`<h2>Failed jobs</h2>${failed.map(j => h`<div class="card"><b>${j.label}</b><p>${j.error ?? ''}</p><form method="post" action="/agents/retry"><input type="hidden" name="id" value="${j.id}"><button class="btn">Retry</button></form></div>`)}` : ''}${runsList(db)}${decidedList(db)}<h2>Usage, last 7 days</h2><div class="card">${week.length ? h`<table><thead><tr><th>Agent</th><th>Runs</th><th>Tokens in</th><th>Tokens out</th><th>List-price value</th><th>Not ok</th></tr></thead><tbody>${week.map(w => h`<tr><td>${LABEL[w.agent] ?? w.agent}</td><td>${w.runs}</td><td>${fmt(w.tin)}</td><td>${fmt(w.tout)}</td><td>${LLM_AGENTS.has(w.agent) ? `$${w.cost}` : '-'}</td><td>${w.bad || ''}</td></tr>`)}</tbody></table><p class="muted small">Subscription usage: nothing is billed per token. List-price value compares API costs.</p>` : h`<p class="muted small">No runs yet.</p>`}</div>`, { refresh: inFlight().length ? 6 : undefined });
 }
 
 const aiSection = (db: DatabaseSync, siteId: number, measured: boolean): Html => {
@@ -148,13 +119,11 @@ const sellingSection = (db: DatabaseSync, site: Site, all: boolean, short: strin
   const { rows, whatsapp } = sellingPages(db, site);
   return h`<details id="selling" ${all ? raw('open') : ''}><summary>Selling pages</summary><p class="muted small">Missing facts are a word check; verify before acting. WhatsApp clicks (site total, 30 days): ${whatsapp ?? '–'}; per-page clicks are not available.</p>
     <div class="card" style="overflow-x:auto"><table><thead><tr><th>Page</th><th>Google clicks 28d</th><th>AI clicks</th><th>AI impressions</th><th>ChatGPT visits</th><th>Links in</th><th>From content</th><th>Missing facts</th></tr></thead><tbody>${(all ? rows : rows.slice(0, 25)).map((r) => h`<tr><td><a href="${r.page}" target="_blank" rel="noopener">${r.page}</a></td><td>${r.clicks}</td><td>${r.aiClicks ?? ''}</td><td>${r.aiImpressions ?? ''}</td><td>${r.chatgpt ?? ''}</td><td>${r.links}</td><td>${r.contentLinks ?? ''}</td><td>${r.missing === null ? 'not checked' : r.missing.join(', ') || 'none'}</td></tr>`)}</tbody></table>
-    ${rows.length > 25 ? h`<p class="small"><a href="/agents/${short}?${all ? '' : 'all=1'}#selling">${all ? 'Show only the first 25' : `Show all ${rows.length}`}</a></p>` : ''}</div></details>`;
+    ${rows.length > 25 ? h`<p class="small"><a href="/site/${site.id}?tab=overview${all ? '' : '&all=1'}#selling">${all ? 'Show only the first 25' : `Show all ${rows.length}`}</a></p>` : ''}</div></details>`;
 };
 
 /** One page per site: its approvals, agents and controls, blog quality (when the site has a blog), topics and runs. */
-export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: string; ok?: string }, showAll = false, allTopics = false): string | null {
-  const site = agentSites(db).find((s) => cfgOf(s)?.short === short);
-  if (!site) return null;
+export function siteAgentSections(db: DatabaseSync, site: Site, showAll = false, allTopics = false) {
   const cfg = cfgOf(site)!, id = site.id;
   const pending = db.prepare("SELECT * FROM approvals WHERE status = 'pending' AND site_id = ? ORDER BY id DESC").all(id) as any[];
   const questions = db.prepare("SELECT * FROM questions WHERE site_id = ? AND status = 'open' ORDER BY created_at, id").all(id) as any[];
@@ -177,31 +146,23 @@ export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: 
         : a === 'writer' ? h`<span class="muted small">Ask me first</span>` : ''}</td>
       <td><form method="post" action="/agents/run"><input type="hidden" name="agent" value="${a}"><input type="hidden" name="site" value="${id}"><button class="btn link">Run now</button></form></td></tr>`;
   };
-  const canFix = cfg.capabilities.includes('fixer');
-  return layout(`Agents · ${cfg.label}`, h`<p class="small"><a href="/agents">← All agents</a> · <a href="/site/${id}">Site health →</a></p>
-    <h1>${cfg.label}</h1>
-    ${msg?.error ? h`<div class="banner warn">${msg.error}</div>` : ''}${msg?.ok ? h`<div class="banner info">${msg.ok}</div>` : ''}
-    ${workingBanner(db, id)}${killCard(db, id)}
-    ${questions.length ? h`<h2 id="questions">Questions for you</h2>` : ''}
-    ${questions.slice(0, 3).map((q) => h`<div class="card"><b>${q.topic_title}</b><p>${q.question}</p><form method="post" action="/agents/question"><input type="hidden" name="site" value="${id}"><input type="hidden" name="id" value="${q.id}"><textarea name="answer" maxlength="1000"></textarea><div><button class="btn primary" name="action" value="answer">Save answer</button> <button class="btn" name="action" value="drop">No answer, drop it</button></div></form></div>`)}
-    ${questions.length > 3 ? h`<p>${questions.length - 3} more waiting.</p>` : ''}
-    <h2>Waiting for you${pending.length ? ` (${pending.length})` : ''}</h2>
+  return {
+    overview: h`    ${questions.length ? h`<h2 id="questions">Questions for you</h2>` : ''}
+    ${questions.map((q) => h`<div class="card"><b>${q.topic_title}</b><p>${q.question}</p><form method="post" action="/agents/question"><input type="hidden" name="site" value="${id}"><input type="hidden" name="id" value="${q.id}"><textarea name="answer" maxlength="1000"></textarea><div><button class="btn primary" name="action" value="answer">Save answer</button> <button class="btn" name="action" value="drop">No answer, drop it</button></div></form></div>`)}
+    <p><a href="/approve">See all approvals →</a></p><h2>Waiting for you${pending.length ? ` (${pending.length})` : ''}</h2>
     ${pending.length ? pending.map((a) => approvalCard(db, a)) : h`<div class="card empty">Nothing to approve.</div>`}
-    <h2>Agents</h2>
-    ${canFix ? h`<div class="row" style="justify-content:flex-start;margin-bottom:10px"><form method="post" action="/agents/fix-all"><input type="hidden" name="site" value="${id}"><button class="btn primary" ${issues ? '' : raw('disabled')}>Fix all issues now${issues ? ` (${issues})` : ''}</button></form>
-      <a class="small" href="/site/${id}?tab=issues">Pick which ones to fix →</a></div>` : ''}
-    ${cfg.pendingNote ? h`<div class="banner info">${cfg.pendingNote}</div>` : ''}
+${aiSection(db, id, !!cfg.clarity)}${effectsSection(db, id)}${sellingSection(db, site, showAll, cfg.short)}`,
+    settings: h`<h2>Agents</h2>    ${cfg.pendingNote ? h`<div class="banner info">${cfg.pendingNote}</div>` : ''}
     <div class="card" style="overflow-x:auto"><table><thead><tr><th>Agent</th><th>Last run</th><th>Status</th><th>Autonomy</th><th></th></tr></thead><tbody>
       ${ALL_AGENTS.filter((a) => cfg.capabilities.includes(a)).map(agentRow)}</tbody></table></div>
-    ${cfg.capabilities.includes('improver') ? blogSection(db, site, showAll, cfg.short) : ''}
-    ${aiSection(db, id, !!cfg.clarity)}
-    ${sellingSection(db, site, showAll, cfg.short)}
-    ${effectsSection(db, id)}
+`,
+    content: h`    ${cfg.capabilities.includes('improver') ? blogSection(db, site, showAll, cfg.short) : ''}
     <h2 id="topics">Topic backlog</h2>
     <p class="muted small">"Write now" sends one topic to the writer immediately (about 5 to 10 minutes). The draft appears under "Waiting for you"; nothing goes live until you approve it.</p>
     <div class="card">${topics.length ? h`<ul class="urls">${topics.map((t) => h`<li><span class="u"><b>${t.title}</b> ${t.action !== 'new' ? chip('info', t.action) : ''}<br><span class="m" style="white-space:pre-line">${t.query ? `“${t.query}” · ` : ''}${t.why}</span></span><span class="m">score ${t.score}</span>${writeCell(t)}</li>`)}</ul>
-      ${topicCount > topics.length || allTopics ? h`<p class="muted small">${allTopics ? `Showing all ${topicCount}.` : `Showing the top 10 of ${topicCount}.`} <a href="/agents/${cfg.short}?${allTopics ? '' : 'topics=all'}#topics">${allTopics ? 'Show only the top 10' : `Show all ${topicCount}`}</a></p>` : ''}` : h`<p class="muted small">Empty. The researcher fills it on Sundays.</p>`}</div>
-    ${runsList(db, id)}${decidedList(db, id)}`, { refresh: inFlight().length ? 6 : undefined });
+      ${topicCount > topics.length || allTopics ? h`<p class="muted small">${allTopics ? `Showing all ${topicCount}.` : `Showing the top 10 of ${topicCount}.`} <a href="/site/${id}?tab=content${allTopics ? '' : '&topics=all'}#topics">${allTopics ? 'Show only the top 10' : `Show all ${topicCount}`}</a></p>` : ''}` : h`<p class="muted small">Empty. The researcher fills it on Sundays.</p>`}</div>
+`,
+  };
 }
 
 /** Form handlers. Throw a plain-language Error on bad input. */

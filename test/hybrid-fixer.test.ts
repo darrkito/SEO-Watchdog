@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { fixerHybridText, git, LimitError, type Ctx } from '../src/agents/agents.ts';
 import { resetCodexAuthCache } from '../src/agents/runner.ts';
 import { simulateOrder, type WorkOrder } from '../src/agents/orders.ts';
-import { approvalCard, agentsPage } from '../src/agents/page.ts';
+import { approvalCard, killCard } from '../src/agents/page.ts';
 import { openDb } from '../src/db.ts';
 
 const scout = 'FINDING 1\nFILE: a.txt\nLINES: 1-1\nEXCERPT:\n1: x\nWHY: test';
@@ -112,7 +112,7 @@ test('approval card renders escaped hybrid analysis and notes only for hybrid pa
 
 test('dashboard displays both executor modes', (t) => {
   const { c } = fixture(t);
-  assert.match(agentsPage(c.db), /Executor: hybrid \(Claude plans and reviews, Codex builds\)/);
+  assert.match(killCard(c.db).__html, /Executor: hybrid \(Claude plans and reviews, Codex builds\)/);
   process.env.AGENT_EXECUTOR = 'claude';
-  assert.match(agentsPage(c.db), /Executor: Claude only \(Codex is not available, or AGENT_EXECUTOR=claude\)/);
+  assert.match(killCard(c.db).__html, /Executor: Claude only \(Codex is not available, or AGENT_EXECUTOR=claude\)/);
 });

@@ -16,8 +16,8 @@ import { findProperty } from './gsc.ts';
 import { resubmit } from './submit.ts';
 import { battle, rivalBattle } from './gaps.ts';
 import { hasLlm, canWebSearch, MODEL } from './llm.ts';
-import { agentsPage, agentsPost, queueFix, siteAgentsPage, fleetPage, killCard } from './agents/page.ts';
-import { agentSites, capable, cfgOf } from './agents/scheduler.ts';
+import { agentsPost, queueFix, siteAgentSections, workingBanner, fleetPage, killCard } from './agents/page.ts';
+import { agentSites, capable, cfgOf, inFlight } from './agents/scheduler.ts';
 import { serial, startScheduler } from './agents/scheduler.ts';
 import { h, raw, layout, chip, trendChart, safeHref, pathOf, ago, type Html, type Sev } from './html.ts';
 
@@ -84,10 +84,9 @@ function overviewPage(db: DatabaseSync, msg?: { error?: string; ok?: string }): 
     <div class="row"><span class="host">${host(x.s.url)}</span>${x.s.kind === 'competitor' ? h`<span class="chip info">Competitor</span>` : ''}</div>
     <div class="verdict">${chip(x.v.sev, x.v.sev === 'critical' ? 'Fix now' : x.v.sev === 'warn' ? 'Needs a look' : x.v.sev === 'good' ? 'Healthy' : 'Info')} ${x.v.text}</div>
     ${x.s.kind === 'own' && x.r && (x.c.critical || x.c.warn) ? countChips({ ...x.c, info: 0 }) : ''}
-    <div class="muted small">${x.r ? `Checked ${ago(x.r.finished_at)} · ${plural(x.r.stats.pages ?? 0, 'page')}` : 'Never checked'} · ${rivals(x.s.id) ? `watching ${plural(rivals(x.s.id), 'competitor')}` : 'competitors not set up'}</div></a>`;
+    <div>${(db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND status = 'pending'").get(x.s.id) as {n:number}).n} waiting for you · ${(db.prepare("SELECT COUNT(*) n FROM questions WHERE site_id = ? AND status = 'open'").get(x.s.id) as {n:number}).n} open questions</div><div class="muted small">${x.r ? `Checked ${ago(x.r.finished_at)} · ${plural(x.r.stats.pages ?? 0, 'page')}` : 'Never checked'} · ${rivals(x.s.id) ? `watching ${plural(rivals(x.s.id), 'competitor')}` : 'competitors not set up'}</div></a>`;
   return layout('Overview', h`
     <div class="hero"><h1>Your websites</h1><p class="headline">${headline}</p>
-      <p class="small"><a href="/agents">Agents${(() => { const n = (db.prepare("SELECT COUNT(*) n FROM approvals WHERE status = 'pending'").get() as { n: number }).n; return n ? ` · ${n} waiting for you` : ''; })()} →</a></p>
       <p class="muted">${plural(own.length, 'site')} watched. Click a site to see what to fix, what changed, and what its competitors are doing.</p></div>
     ${msg?.error ? h`<div class="banner warn">${msg.error}</div>` : ''}${msg?.ok ? h`<div class="banner info">${msg.ok}</div>` : ''}
     ${sites.length ? h`<div class="grid-sites">${rows.map(card)}</div>` : ''}
@@ -100,31 +99,36 @@ function overviewPage(db: DatabaseSync, msg?: { error?: string; ok?: string }): 
     <p class="muted small">Countries are optional. They let the watchdog flag language tags that target the wrong country.</p>`, { refresh: running.size ? 8 : undefined });
 }
 
-function sitePage(db: DatabaseSync, site: Site, tab: string, showAll: boolean, error?: string): string {
+export function sitePage(db: DatabaseSync, site: Site, tab: string, showAll: boolean, error?: string, allTopics = false, ok?: string): string {
   const c = counts(db, site.id), run = lastRun(db, site.id), v = verdict(db, site, c, run);
   const runs = (db.prepare("SELECT * FROM runs WHERE site_id = ? AND status = 'ok' ORDER BY id DESC LIMIT 20").all(site.id) as any[]).reverse();
   const trend = runs.map((r) => ({ at: r.finished_at, ...JSON.parse(r.stats_json || '{}') })).filter((r) => r.open).map((r) => ({ at: r.at, critical: r.open.critical ?? 0, warn: r.open.warn ?? 0 }));
   const isRunning = running.has(site.id) || discovering.has(site.id);
   const parent = site.parent_site_id ? (db.prepare('SELECT * FROM sites WHERE id = ?').get(site.parent_site_id) as Site | undefined) : undefined;
-  const tabs = site.kind === 'own' ? ['issues', 'win', 'competitors', 'changes', 'checks', 'pages'] : ['changes', 'checks', 'pages'];
-  const active = tabs.includes(tab) ? tab : tabs[0];
-  const label: Record<string, string> = { issues: 'What to fix', win: 'How to win', competitors: 'Competitors', changes: 'What changed', checks: 'Site checks', pages: 'All pages' };
-  const body = active === 'issues' ? issuesTab(db, site, trend) : active === 'win' ? winTab(db, site) : active === 'competitors' ? competitorsTab(db, site) : active === 'changes' ? changesTab(db, site, showAll) : active === 'checks' ? checksTab(db, site, run) : pagesTab(db, site);
-  return layout(host(site.url), h`
-    ${parent ? h`<p class="small"><a href="/site/${parent.id}?tab=competitors">← ${host(parent.url)} competitors</a></p>` : h`<p class="small"><a href="/">← All sites</a></p>`}
-    <div class="row"><div><h1>${host(site.url)}</h1>
-      <p class="muted small"><a href="${safeHref(site.url)}" target="_blank" rel="noopener">${site.url}</a>${parent ? ` · competitor of ${host(parent.url)}` : ''}${site.market ? ` · sells to ${site.market}` : ''}</p></div>
-      <div class="row">${site.kind === 'own' ? h`<form method="post" action="/site/${site.id}/resubmit"><button class="btn" title="Resubmit the sitemap to Google and Bing and ping IndexNow">Resubmit sitemaps + IndexNow</button></form>` : ''}
-      <form method="post" action="/site/${site.id}/run"><button class="btn primary" ${isRunning ? raw('disabled') : ''}>${isRunning ? 'Checking…' : 'Check now'}</button></form></div></div>
-    <p class="headline">${chip(v.sev, v.sev === 'critical' ? 'Fix now' : v.sev === 'warn' ? 'Needs a look' : v.sev === 'good' ? 'Healthy' : 'Info')} ${v.text}</p>
-    ${run ? h`<div class="stats">
+  const cfg = cfgOf(site), sections = cfg ? siteAgentSections(db, site, showAll, allTopics) : null;
+  const tabs = site.kind === 'own' ? ['overview', ...(cfg && (capable(site, 'writer') || capable(site, 'improver')) ? ['content'] : []), 'issues', 'competitors', 'settings'] : ['overview', 'issues'];
+  const active = tab === 'win' ? 'competitors' : [...tabs, 'changes', 'checks', 'pages'].includes(tab) ? tab : 'overview';
+  const label: Record<string, string> = { overview: 'Overview', content: 'Content', issues: 'Issues', competitors: 'Competitors', settings: 'Settings' };
+  const muted = groups(db, site.id, 'muted');
+  const stats = run ? h`<div class="stats site-stats">
       <div class="card stat"><div class="v">${run.stats.pages ?? 0}</div><div class="k">pages checked ${ago(run.finished_at)}</div></div>
       ${site.kind === 'own' ? h`<div class="card stat"><div class="v">${c.critical}</div><div class="k">problems to fix now</div></div>
       <div class="card stat"><div class="v">${c.warn}</div><div class="k">things to improve</div></div>
       <div class="card stat"><div class="v">${run.stats.resolved ?? 0}</div><div class="k">fixed since the check before</div></div>` : ''}
-      <div class="card stat"><div class="v">${run.stats.events ?? 0}</div><div class="k">changes found in the last check</div></div></div>` : ''}
+      <div class="card stat"><div class="v">${run.stats.events ?? 0}</div><div class="k">changes found in the last check</div></div></div>` : '';
+  const body = active === 'overview' ? h`${sections?.overview ?? ''}${stats}<h2>Health trend</h2><div class="card">${trendChart(trend)}</div>` : active === 'content' ? sections?.content ?? h`` : active === 'issues' ? h`<p><a href="?tab=changes">What changed</a> · <a href="?tab=checks">Site checks</a> · <a href="?tab=pages">All pages</a></p>${issuesTab(db, site, trend)}` : active === 'competitors' ? h`${competitorsTab(db, site)}<h2>How to win</h2>${winTab(db, site)}` : active === 'settings' ? h`${sections?.settings ?? ''}${competitorsTab(db, site)}<h2>Muted rules</h2>${muted.map(g => h`<form method="post" action="/site/${site.id}/unmute"><input type="hidden" name="rule" value="${g.rule_id}">${ruleInfo(g.rule_id).title} <button class="btn">Unmute</button></form>`)}` : active === 'changes' ? changesTab(db, site, showAll) : active === 'checks' ? checksTab(db, site, run) : pagesTab(db, site);
+  return layout(host(site.url), h`
+    ${parent ? h`<p class="small"><a href="/site/${parent.id}?tab=competitors">← ${host(parent.url)} competitors</a></p>` : h`<p class="small"><a href="/">← All sites</a></p>`}
+    <h1>${cfg?.label ?? host(site.url)}</h1>
+    <p class="headline">${chip(v.sev, v.sev === 'critical' ? 'Fix now' : v.sev === 'warn' ? 'Needs a look' : v.sev === 'good' ? 'Healthy' : 'Info')} ${v.text}</p>
+    <div class="site-actions"><form method="post" action="/site/${site.id}/run"><button class="btn primary" ${isRunning ? raw('disabled') : ''}>${isRunning ? 'Checking…' : 'Check now'}</button></form>
+    ${cfg && capable(site, 'fixer') ? h`<form method="post" action="/agents/fix-all"><input type="hidden" name="site" value="${site.id}"><button class="btn">Fix all issues</button></form>` : ''}
+    ${cfg && capable(site, 'writer') ? h`<a class="btn" href="?tab=content#topics">Write a post</a>` : ''}
+    ${cfg && capable(site, 'improver') ? h`<form method="post" action="/agents/improve-low"><input type="hidden" name="site" value="${site.id}"><input type="hidden" name="target" value="1"><button class="btn">Improve 3 posts</button></form>` : ''}
+    ${site.kind === 'own' ? h`<form method="post" action="/site/${site.id}/resubmit"><button class="btn">Resubmit to Google</button></form>` : ''}</div>
     <nav class="tabs">${tabs.map((t) => h`<a href="?tab=${t}" class="${t === active ? 'on' : ''}">${label[t]}</a>`)}</nav>
-    ${error ? h`<div class="banner warn">${error}</div>` : ''}${body}`, { refresh: isRunning ? 6 : undefined });
+    ${workingBanner(db, site.id)}
+    ${error ? h`<div class="banner warn">${error}</div>` : ''}${ok ? h`<div class="banner info">${ok}</div>` : ''}${body}`, { refresh: isRunning || inFlight().length ? 6 : undefined });
 }
 
 function issuesTab(db: DatabaseSync, site: Site, trend: { at: string; critical: number; warn: number }[]): Html {
@@ -493,7 +497,7 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
 }
 
 export function agentReturnPath(referer: string, host: string): string {
-  try { const ref = new URL(referer), p = ref.pathname; if (ref.host !== host || !/^https?:$/.test(ref.protocol) || !(/^\/agents(\/[a-z]+)?$/.test(p) || /^\/site\/\d+(\/page)?$/.test(p) || ['/','/sites','/approve','/activity','/settings'].includes(p))) return '/agents'; ref.searchParams.delete('ok'); ref.searchParams.delete('err'); ref.searchParams.delete('msg'); return p + ref.search; } catch { return '/agents'; }
+  try { const ref = new URL(referer), p = ref.pathname; if (ref.host !== host || !/^https?:$/.test(ref.protocol) || !(/^\/agents(\/[a-z]+)?$/.test(p) || /^\/site\/\d+(\/page)?$/.test(p) || ['/','/sites','/approve','/activity','/settings'].includes(p))) return '/sites'; ref.searchParams.delete('ok'); ref.searchParams.delete('err'); ref.searchParams.delete('msg'); return p + ref.search; } catch { return '/sites'; }
 }
 
 export function startServer(port = Number(process.env.PORT) || 4321, opts: { preview?: boolean } = {}) {
@@ -530,20 +534,20 @@ export function startServer(port = Number(process.env.PORT) || 4321, opts: { pre
         if (!site) return notFound(res);
         const rule = form.get('rule') ?? '';
         if (siteMatch![2] === '/fix') {
-          try { return redirect(res, `/agents/${cfgOf(site)?.short ?? ''}?ok=${encodeURIComponent(queueFix(db, site.id, form.get('mode') === 'all' ? 'all' : form.getAll('ids').map(Number).filter(Number.isInteger)))}`); }
-          catch (e) { return redirect(res, `/agents?err=${encodeURIComponent((e as Error).message)}`); }
+          try { return redirect(res, `/site/${site.id}?tab=issues&ok=${encodeURIComponent(queueFix(db, site.id, form.get('mode') === 'all' ? 'all' : form.getAll('ids').map(Number).filter(Number.isInteger)))}`); }
+          catch (e) { return redirect(res, `/site/${site.id}?tab=issues&err=${encodeURIComponent((e as Error).message)}`); }
         }
-        if (siteMatch![2] === '/resubmit' && site.kind === 'own') return redirect(res, `/site/${site.id}?msg=${encodeURIComponent((await resubmit(db, site)).join(' · '))}`);
-        if (siteMatch![2] === '/run') { startRun(db, site); return redirect(res, `/site/${site.id}`); }
+        if (siteMatch![2] === '/resubmit' && site.kind === 'own') { const back = agentReturnPath(req.headers.referer ?? '', req.headers.host ?? ''); return redirect(res, `${back}${back.includes('?') ? '&' : '?'}msg=${encodeURIComponent((await resubmit(db, site)).join(' · '))}`); }
+        if (siteMatch![2] === '/run') { startRun(db, site); return redirect(res, agentReturnPath(req.headers.referer ?? '', req.headers.host ?? '')); }
         if (['/discover', '/competitor', '/competitor-add', '/profile', '/gsc'].includes(siteMatch![2])) {
           try { await competitorPost(db, site, siteMatch![2], form); }
           catch (e) { return send(res, 400, sitePage(db, site, 'competitors', false, (e as Error).message)); }
-          return redirect(res, `/site/${site.id}?tab=competitors`);
+          return redirect(res, agentReturnPath(req.headers.referer ?? '', req.headers.host ?? '') || `/site/${site.id}?tab=competitors`);
         }
         if (siteMatch![2] === '/mute' && RULES[rule]) db.prepare("UPDATE findings SET status = 'muted' WHERE site_id = ? AND rule_id = ? AND status = 'open'").run(site.id, rule);
         else if (siteMatch![2] === '/unmute' && RULES[rule]) db.prepare("UPDATE findings SET status = 'open' WHERE site_id = ? AND rule_id = ? AND status = 'muted'").run(site.id, rule);
         else return notFound(res);
-        return redirect(res, `/site/${site.id}?tab=issues`);
+        return redirect(res, agentReturnPath(req.headers.referer ?? '', req.headers.host ?? ''));
       }
       if (req.method !== 'GET') return notFound(res);
       if (url.pathname === '/manifest.webmanifest') return res.writeHead(200, { 'content-type': 'application/manifest+json' }).end(JSON.stringify({ name: 'SEO Watchdog', short_name: 'Watchdog', display: 'standalone', start_url: '/', theme_color: '#151b2b', background_color: '#151b2b', icons: [192,512].map(n => ({ src: `/assets/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) }));
@@ -554,11 +558,11 @@ export function startServer(port = Number(process.env.PORT) || 4321, opts: { pre
       if (url.pathname === '/sites') return send(res, 200, overviewPage(db, flash));
       if (url.pathname === '/approve') return send(res, 200, approvePage(db, flash));
       if (url.pathname === '/activity') return send(res, 200, fleetPage(db, flash));
-      if (url.pathname === '/settings') return send(res, 200, layout('Settings', h`<h1>Settings</h1>${flash.error ? h`<div class="banner warn">${flash.error}</div>` : ''}${flash.ok ? h`<div class="banner info">${flash.ok}</div>` : ''}${killCard(db)}<h2>Watch a website</h2><form class="add card" method="post" action="/sites"><label>Website address<input name="url" required placeholder="example.com"></label><label>Countries it sells to<input name="market" placeholder="MX or MX,US" maxlength="40"></label><button class="btn primary">Add site</button></form><p><a href="/agents">All agents →</a></p>`));
-      if (url.pathname === '/agents') return send(res, 200, agentsPage(db, flash));
+      if (url.pathname === '/settings') return send(res, 200, layout('Settings', h`<h1>Settings</h1>${flash.error ? h`<div class="banner warn">${flash.error}</div>` : ''}${flash.ok ? h`<div class="banner info">${flash.ok}</div>` : ''}${killCard(db)}<h2>Watch a website</h2><form class="add card" method="post" action="/sites"><label>Website address<input name="url" required placeholder="example.com"></label><label>Countries it sells to<input name="market" placeholder="MX or MX,US" maxlength="40"></label><button class="btn primary">Add site</button></form><h2>Connections</h2>${(db.prepare("SELECT * FROM sites WHERE kind = 'own' ORDER BY id").all() as Site[]).map(s => { const collect = db.prepare("SELECT finished_at FROM agent_runs WHERE site_id = ? AND agent = 'collect' AND status = 'ok' ORDER BY id DESC LIMIT 1").get(s.id) as any; const bing = db.prepare("SELECT CASE WHEN output LIKE '%bing AI: failed%' THEN 'Failed' WHEN output LIKE '%bing AI: saved%' THEN 'Saved' ELSE status END status FROM agent_runs WHERE site_id = ? AND agent = 'ai' AND output LIKE '%bing AI:%' ORDER BY id DESC LIMIT 1").get(s.id) as any; return h`<div class="card"><b>${host(s.url)}</b><p>Search Console: ${s.gsc_property ? 'Connected' : 'Not connected'} · Clarity: ${cfgOf(s)?.clarity ? 'Measured' : 'Not measured'}</p><p>Last successful data collection: ${collect?.finished_at ?? 'Never'}${bing ? ` · Last Bing AI report: ${bing.status}` : ''}</p></div>`; })}`));
+      if (url.pathname === '/agents') return redirect(res, '/sites' + url.search);
       const agentSite = url.pathname.match(/^\/agents\/([a-z]+)$/);
-      if (agentSite) { const p = siteAgentsPage(db, agentSite[1], flash, url.searchParams.has('all'), url.searchParams.get('topics') === 'all'); return p ? send(res, 200, p) : notFound(res); }
-      if (site && !siteMatch![2]) return send(res, 200, sitePage(db, site, url.searchParams.get('tab') ?? '', url.searchParams.has('all'), url.searchParams.get('msg') ?? undefined));
+      if (agentSite) { const target = agentSites(db).find(s => cfgOf(s)?.short === agentSite[1]); if (!target) return notFound(res); const params = new URLSearchParams(url.search); if (params.has('all') || params.has('topics')) params.set('tab', 'content'); return redirect(res, `/site/${target.id}${params.size ? '?' + params : ''}`); }
+      if (site && !siteMatch![2]) return send(res, 200, sitePage(db, site, url.searchParams.get('tab') ?? '', url.searchParams.has('all'), flash.error ?? url.searchParams.get('msg') ?? undefined, url.searchParams.get('topics') === 'all', flash.ok));
       if (site && siteMatch![2] === '/page') { const p = pageView(db, site, url.searchParams.get('url') ?? ''); return p ? send(res, 200, p) : notFound(res); }
       return notFound(res);
     } catch (e) {
