@@ -1,7 +1,10 @@
 // Dashboard "Agents" tab: what each agent did, what waits for approval, and the controls (pause, autonomy, run now, kill switch).
+import { approvalCard } from '../views/approve.ts';
+export { approvalCard } from '../views/approve.ts';
+import { draftWarnings } from './warnings.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { h, raw, layout, chip, ago, type Html, type Sev } from '../html.ts';
-import { SCHEDULE, ALL_AGENTS, agentSites, decide, runAgent, inFlight, cfgOf, capable, isPaused, resumeQueued } from './scheduler.ts';
+import { SCHEDULE, ALL_AGENTS, agentSites, decide, runAgent, inFlight, cfgOf, capable, isPaused, resumeQueued, retryQueued } from './scheduler.ts';
 import { LLM_AGENTS, executorMode, measuring } from './agents.ts';
 import { blogScores } from './blogscore.ts';
 import { postEffects, effectsSummary, type Effect } from './effects.ts';
@@ -63,27 +66,8 @@ const sev = (s: string): Sev => (s === 'ok' ? 'good' : s === 'failed' ? 'critica
 const fmt = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n ?? 0));
 const hostOf = (s: Site) => new URL(s.url).hostname;
 
-export function approvalCard(db: DatabaseSync, a: any, siteName?: string): Html {
-  const p = JSON.parse(a.payload_json);
-  const recent = a.kind === 'post' && p.slug ? measuring(db, a.site_id, a.id).get(p.slug) : undefined;
-  const newPosts = a.kind === 'post' && a.title.startsWith('New post:') ? (db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'published' AND title LIKE 'New post:%' AND datetime(decided_at) >= datetime('now', '-7 days')").get(a.site_id) as { n: number }).n : null;
-  return h`<div class="card" id="approval-${a.id}" style="margin-bottom:12px">
-    <div class="row"><h3>${chip('info', a.kind === 'post' ? 'Post' : a.kind === 'page' ? 'Page' : 'Fix')} ${a.title}</h3><span class="muted small">${siteName ? `${siteName} · ` : ''}#${a.id} · ${ago(a.created_at)}</span></div>
-    ${recent ? h`<div class="banner warn">This post was changed on ${recent.changed}. Rewriting it again before ${recent.until} means we cannot tell whether either change worked. You can still publish.</div>` : ''}
-    ${newPosts !== null ? h`<p class="small muted">${newPosts} new posts published on this site in the last 7 days.</p>` : ''}
-    ${p.urls?.[0] ? h`<p class="small">Post being changed: <a href="${p.urls[0]}" target="_blank" rel="noopener">${p.urls[0]}</a></p>` : ''}
-    ${p.publishAt ? h`<p class="small">Scheduled for <b>${p.publishAt}</b>. Files: ${(p.files ?? []).join(', ')}</p>` : h`<p class="small">Files: ${(p.files ?? []).join(', ')}</p>`}
-    ${p.hybrid ? h`<p class="small">Built in hybrid mode: ${p.hybrid.plans} plan, ${p.hybrid.executions} Codex run(s), ${p.hybrid.reviews} review(s), ${p.hybrid.rounds} extra round(s).</p>
-    <details><summary class="small">Claude's analysis and review</summary>${p.hybrid.analysis ? h`<p>${p.hybrid.analysis}</p>` : ''}${p.hybrid.reviewNotes?.length ? h`<ul>${p.hybrid.reviewNotes.map((note: string) => h`<li>${note}</li>`)}</ul>` : ''}</details>` : ''}
-    ${p.claims?.length ? h`<details><summary class="small">Facts the writer relied on (${p.claims.length})</summary><ul class="urls">${p.claims.map((c: any) => h`<li><span class="u">${c.claim}<br><span class="m">${c.source}</span></span></li>`)}</ul></details>` : ''}
-    <details><summary class="small">Diff</summary><pre style="overflow-x:auto;font-size:12px;max-height:520px">${a.diff.slice(0, 60_000)}</pre></details>
-    <div class="row" style="justify-content:flex-start;margin-top:8px">
-      <form method="post" action="/agents/decide"><input type="hidden" name="id" value="${a.id}"><input type="hidden" name="action" value="approve"><button class="btn primary">Approve and publish</button></form>
-      <form method="post" action="/agents/decide"><input type="hidden" name="id" value="${a.id}"><input type="hidden" name="action" value="reject"><button class="btn">Reject</button></form></div></div>`;
-}
-
 /** "Working now" banner for the given sites (all when none given), naming the post or issues being worked on. */
-function workingBanner(db: DatabaseSync, only?: number): Html | '' {
+export function workingBanner(db: DatabaseSync, only?: number): Html | '' {
   const items = inFlight().map((k) => { const [agent, siteId, ...d] = k.split(':'); return { agent, siteId: Number(siteId), slug: d.join(':') }; }).filter((i) => only == null || i.siteId === only);
   if (!items.length) return '';
   const label = items.map(({ agent, siteId, slug }) => {
@@ -145,12 +129,8 @@ export function agentsPage(db: DatabaseSync, msg?: { error?: string; ok?: string
     ${runsList(db)}${decidedList(db)}`, { refresh: inFlight().length ? 6 : undefined });
 }
 
-export function fleetPage(db: DatabaseSync, place: 'approve' | 'activity', msg?: { error?: string; ok?: string }): string {
+export function fleetPage(db: DatabaseSync, msg?: { error?: string; ok?: string }): string {
   const flash = h`${msg?.error ? h`<div class="banner warn">${msg.error}</div>` : ''}${msg?.ok ? h`<div class="banner info">${msg.ok}</div>` : ''}`;
-  if (place === 'approve') {
-    const sites = agentSites(db), pending = db.prepare("SELECT * FROM approvals WHERE status = 'pending' ORDER BY id DESC").all() as any[];
-    return layout('Approve', h`<h1>Approve</h1>${flash}${pending.length ? pending.map(a => approvalCard(db, a, (() => { const site = sites.find(s => s.id === a.site_id); return site ? cfgOf(site)?.short : undefined; })())) : h`<div class="card empty">Nothing to approve.</div>`}`, { refresh: inFlight().length ? 6 : undefined });
-  }
   const week = db.prepare("SELECT agent, COUNT(*) runs, SUM(tokens_in) tin, SUM(tokens_out) tout, ROUND(SUM(cost_usd),2) cost, SUM(status != 'ok') bad FROM agent_runs WHERE started_at >= datetime('now', '-7 days') GROUP BY agent").all() as any[];
   const jobs = listJobs(db).waiting;
   return layout('Activity', h`<h1>Activity</h1>${flash}${workingBanner(db)}<h2>Queue</h2><div class="card">${jobs.length ? jobs.map(j => h`<p>${j.label}${j.note ? ` · ${j.note}` : ''}</p>`) : h`<p class="muted">Nothing waiting.</p>`}</div>${runsList(db)}${decidedList(db)}<h2>Usage, last 7 days</h2><div class="card">${week.length ? h`<table><thead><tr><th>Agent</th><th>Runs</th><th>Tokens in</th><th>Tokens out</th><th>List-price value</th><th>Not ok</th></tr></thead><tbody>${week.map(w => h`<tr><td>${LABEL[w.agent] ?? w.agent}</td><td>${w.runs}</td><td>${fmt(w.tin)}</td><td>${fmt(w.tout)}</td><td>${LLM_AGENTS.has(w.agent) ? `$${w.cost}` : '-'}</td><td>${w.bad || ''}</td></tr>`)}</tbody></table><p class="muted small">Subscription usage: nothing is billed per token. List-price value compares API costs.</p>` : h`<p class="muted small">No runs yet.</p>`}</div>`, { refresh: inFlight().length ? 6 : undefined });
@@ -228,8 +208,18 @@ export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: 
 export function agentsPost(db: DatabaseSync, action: string, form: URLSearchParams): string {
   const agent = form.get('agent') ?? '', site = Number(form.get('site'));
   const known = () => { if (!ALL_AGENTS.includes(agent) || !agentSites(db).some((s) => s.id === site)) throw new Error('Unknown agent or site.'); };
+  if (action === 'approve-safe') {
+    let queued = 0, skipped = 0;
+    for (const value of new Set(form.getAll('id'))) {
+      const id = Number(value), a = Number.isSafeInteger(id) && id > 0 ? db.prepare('SELECT * FROM approvals WHERE id = ?').get(id) as any : undefined;
+      if (!a || a.status !== 'pending' || draftWarnings(db, a).length) { skipped++; continue; }
+      try { decide(db, id, 'approve'); queued++; } catch { skipped++; }
+    }
+    return `${queued} queued, ${skipped} skipped.`;
+  }
+  if (action === 'retry') { retryQueued(db, Number(form.get('id'))); return 'Retry requested.'; }
   if (action === 'question') {
-    if (!agentSites(db).some((s) => s.id === site)) throw new Error('Unknown site.');
+    if (!db.prepare('SELECT 1 FROM sites WHERE id = ?').get(site)) throw new Error('Unknown site.');
     const id = Number(form.get('id')), choice = form.get('action'), answer = (form.get('answer') ?? '').trim();
     if (choice !== 'answer' && choice !== 'drop') throw new Error('Bad action.');
     if (choice === 'answer' && (!answer || answer.length > 1000)) throw new Error('Answer must be 1 to 1000 characters.');

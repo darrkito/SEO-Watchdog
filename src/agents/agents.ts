@@ -669,7 +669,7 @@ export async function draftTopicHybrid(c: Ctx, topic: Draftable, publishAt: stri
   const out = await finishDraft(c, topic, publishAt, { cfg, branch, wt, merge }, metaText, null, { hybrid: {
     analysis: result.orders[0].analysis ?? '', plans: result.stages.plans, patches: result.stages.patches, revisions: result.stages.revisions,
     executions: result.stages.executions, reviews: result.stages.reviews, rounds: result.stages.rounds,
-    reviewNotes: [...result.review.problems, ...(result.review.minor ?? [])],
+    problems: result.review.problems, reviewNotes: [...result.review.problems, ...(result.review.minor ?? [])],
   } });
   return `${out} | hybrid: ${result.stages.plans} plan, ${result.stages.patches} patch, ${result.stages.executions} codex, ${result.stages.reviews} review, ${result.stages.rounds} extra round(s)`;
 }
@@ -836,12 +836,15 @@ Responde SOLO con JSON: {"fixed":[ids],"skipped":[{"id":n,"reason":"..."}]}`,
   if (files.every((f) => held.includes(f))) return `no changes: held back, a draft is waiting on ${held.join(', ')}`;
   const remaining = files.filter((f) => !held.includes(f)), fixed = held.length ? [] : meta.fixed ?? [];
   const heldNote = held.length ? ` (held back for a waiting draft: ${held.join(', ')})` : '';
-  const low = remaining.every((f) => pathAllowed(cfg.lowRiskPaths, f));
-  if (autonomy === 'auto' && low) { pushAndVerify(cfg, []); void deployAfterPush(cfg); return `pushed ${remaining.length} low-risk files (${fixed.length} findings)${heldNote}`; }
+  const low = lowRiskOnly(remaining, cfg.lowRiskPaths);
+  if (autoFixAllowed(autonomy, remaining, cfg.lowRiskPaths)) { pushAndVerify(cfg, []); void deployAfterPush(cfg); return `pushed ${remaining.length} low-risk files (${fixed.length} findings)${heldNote}`; }
   const id = approvalFor(c, 'fix', `Fix ${held.length ? remaining.length : meta.fixed?.length ?? remaining.length} findings (${remaining.length} files${low ? '' : ', touches code outside content'})`, { branch, files: remaining, fixed, skipped: meta.skipped ?? [], urls: [], ...(held.length ? { held } : {}) }, held.length ? git(wt, 'diff', 'HEAD~1', 'HEAD') : diff);
   await sendAlert(`🔧 Lote de correcciones listo para aprobar (#${id}, ${remaining.length} archivos). Revisa en el dashboard: /agents`);
   return `fix batch approval #${id}: ${remaining.length} files${heldNote}`;
 };
+
+export const lowRiskOnly = (files: string[], paths: string[]): boolean => files.every((f) => pathAllowed(paths, f));
+export const autoFixAllowed = (autonomy: string, files: string[], paths: string[]): boolean => autonomy === 'auto' && lowRiskOnly(files, paths);
 
 // ---------- publish ----------
 /** Fast-forward the owner's own checkout to the remote main after a push, so local and GitHub stay identical. Never throws, never forces: if the checkout is on another branch, has diverged or has overlapping edits, it is left alone and a warning is logged. */

@@ -1,3 +1,5 @@
+import { todayPage } from './views/today.ts';
+import { approvePage } from './views/approve.ts';
 // Localhost dashboard: plain-language health per site, issues ranked by urgency, changes as sentences.
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -548,8 +550,10 @@ export function startServer(port = Number(process.env.PORT) || 4321, opts: { pre
       const assets: Record<string, URL> = { '/assets/icon-192.png': new URL('../assets/icon-192.png', import.meta.url), '/assets/icon-512.png': new URL('../assets/icon-512.png', import.meta.url), '/assets/apple-touch-icon.png': new URL('../assets/apple-touch-icon.png', import.meta.url) };
       if (assets[url.pathname]) return res.writeHead(200, { 'content-type': 'image/png' }).end(readFileSync(assets[url.pathname]));
       const flash = { ok: url.searchParams.get('ok') ?? undefined, error: url.searchParams.get('err') ?? undefined };
-      if (url.pathname === '/' || url.pathname === '/sites') return send(res, 200, overviewPage(db, flash));
-      if (url.pathname === '/approve' || url.pathname === '/activity') return send(res, 200, fleetPage(db, url.pathname.slice(1) as 'approve' | 'activity', flash));
+      if (url.pathname === '/') return send(res, 200, todayPage(db, flash));
+      if (url.pathname === '/sites') return send(res, 200, overviewPage(db, flash));
+      if (url.pathname === '/approve') return send(res, 200, approvePage(db, flash));
+      if (url.pathname === '/activity') return send(res, 200, fleetPage(db, flash));
       if (url.pathname === '/settings') return send(res, 200, layout('Settings', h`<h1>Settings</h1>${flash.error ? h`<div class="banner warn">${flash.error}</div>` : ''}${flash.ok ? h`<div class="banner info">${flash.ok}</div>` : ''}${killCard(db)}<h2>Watch a website</h2><form class="add card" method="post" action="/sites"><label>Website address<input name="url" required placeholder="example.com"></label><label>Countries it sells to<input name="market" placeholder="MX or MX,US" maxlength="40"></label><button class="btn primary">Add site</button></form><p><a href="/agents">All agents →</a></p>`));
       if (url.pathname === '/agents') return send(res, 200, agentsPage(db, flash));
       const agentSite = url.pathname.match(/^\/agents\/([a-z]+)$/);
