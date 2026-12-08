@@ -47,7 +47,7 @@ export function stripOrderDerived(reply: string, derived: string[] = []): string
   } catch { return reply; }
 }
 
-export function parseOrder(reply: string, o: { allowedPaths?: string[]; derivedPaths?: string[] } = {}): WorkOrder {
+export function parseOrder(reply: string, o: { allowedPaths?: string[]; derivedPaths?: string[]; allowEmpty?: boolean } = {}): WorkOrder {
   const problems: string[] = [];
   let value: unknown;
   try { value = extractJson(stripOrderDerived(reply, o.derivedPaths)); }
@@ -61,7 +61,7 @@ export function parseOrder(reply: string, o: { allowedPaths?: string[]; derivedP
   if (!Array.isArray(mustContain) || !mustContain.every(nonempty)) problems.push('mustContain must be an array of non-empty strings');
   if (!Array.isArray(forbiddenPaths) || !forbiddenPaths.every((p) => typeof p === 'string')) problems.push('forbiddenPaths must be an array of strings');
   if (typeof doneWhen !== 'string') problems.push('doneWhen must be a string');
-  if (!Array.isArray(data.steps) || data.steps.length < 1 || data.steps.length > 40) problems.push('steps must have 1 to 40 items');
+  if (!Array.isArray(data.steps) || data.steps.length < (o.allowEmpty ? 0 : 1) || data.steps.length > 40) problems.push('steps must have 1 to 40 items');
   const steps: EditStep[] = [];
   if (Array.isArray(data.steps)) data.steps.forEach((value, index) => {
     const label = `step ${index + 1}`;

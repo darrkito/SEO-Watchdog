@@ -53,6 +53,7 @@ const effectsSection = (db: DatabaseSync, siteId: number): Html => {
 
 /** "Fix now": queue the fixer for the picked findings (or every eligible open finding). It prepares a change; approval still decides what goes live. */
 export const fixableFindings = <T extends { rule_id: string }>(rows: T[]): T[] => rows.filter((f) => !AGENT_SKIPS.includes(f.rule_id));
+export const fixBatches = (ids: number[]): number[][] => Array.from({ length: Math.ceil(ids.length / 40) }, (_, i) => ids.slice(i * 40, (i + 1) * 40));
 
 export function queueFix(db: DatabaseSync, siteId: number, picked: number[] | 'all'): string {
   const site = agentSites(db).find((x) => x.id === siteId);
@@ -60,9 +61,9 @@ export function queueFix(db: DatabaseSync, siteId: number, picked: number[] | 'a
   const open = db.prepare("SELECT id, rule_id FROM findings WHERE site_id = ? AND status = 'open' ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, id").all(siteId) as { id: number; rule_id: string }[];
   const ids = fixableFindings(picked === 'all' ? open : open.filter((f) => picked.includes(f.id))).map((f) => f.id);
   if (!ids.length) throw new Error(picked === 'all' ? 'There is nothing to fix: no eligible open findings.' : 'Select at least one open issue first.');
-  const batch = ids.slice(0, 40);
-  void runAgent(db, 'fixer', site, null, { ids: batch });
-  return `Fixer queued for ${batch.length} issue${batch.length === 1 ? '' : 's'}${ids.length > batch.length ? ` (the first 40 of ${ids.length}: click again when it finishes)` : ''}. It prepares the change in about 2 to 3 minutes and shows it under "Waiting for you" for you to approve.`;
+  const batches = fixBatches(ids);
+  for (const batch of batches) void runAgent(db, 'fixer', site, null, { ids: batch });
+  return `Fixer queued for ${ids.length} issue${ids.length === 1 ? '' : 's'} in ${batches.length} batch${batches.length === 1 ? '' : 'es'}. Each batch waits for approval under "Waiting for you".`;
 }
 
 const sev = (s: string): Sev => (s === 'ok' ? 'good' : s === 'failed' ? 'critical' : s === 'limited' ? 'warn' : 'info');

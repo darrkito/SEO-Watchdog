@@ -3,13 +3,19 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fixerHybridText, git, LimitError, type Ctx } from '../src/agents/agents.ts';
+import { fixerHybridText, git, LimitError, noFixChanges, type Ctx } from '../src/agents/agents.ts';
 import { resetCodexAuthCache } from '../src/agents/runner.ts';
 import { simulateOrder, type WorkOrder } from '../src/agents/orders.ts';
-import { approvalCard, killCard } from '../src/agents/page.ts';
+import { approvalCard, fixBatches, killCard } from '../src/agents/page.ts';
 import { openDb } from '../src/db.ts';
 
 const scout = 'FINDING 1\nFILE: a.txt\nLINES: 1-1\nEXCERPT:\n1: x\nWHY: test';
+test('fix batches contain every finding in consecutive groups of 40', () => {
+  const ids = Array.from({ length: 95 }, (_, i) => i + 1);
+  const batches = fixBatches(ids);
+  assert.deepEqual(batches.map((batch) => batch.length), [40, 40, 15]);
+  assert.deepEqual(batches.flat(), ids);
+});
 function fixture(t: TestContext, scoutFailure = '') {
   const root = mkdtempSync(join(tmpdir(), 'wd-hybrid-fixer-'));
   const path = process.env.PATH, mode = process.env.AGENT_EXECUTOR;
@@ -65,6 +71,26 @@ test('hybrid fixer returns fixed metadata, changes the file, and gives the scout
   assert.deepEqual(JSON.parse(text), { fixed: [1], skipped: [] });
   assert.equal(readFileSync(join(o.wt, 'a.txt'), 'utf8'), 'y\n');
   assert.ok(prompt.includes(scout));
+});
+
+test('hybrid fixer accepts a valid skipped-only plan without building or reviewing', async (t) => {
+  const { c, o, order, override } = fixture(t);
+  const meta = { fixed: [], skipped: [{ id: 1, reason: 'missing facts' }] };
+  const text = await fixerHybridText(c, o, { ...override, plan: async () => JSON.stringify({ ...order, steps: [], meta }),
+    execute: async () => assert.fail('must not execute'), review: async () => assert.fail('must not review') });
+  assert.deepEqual(JSON.parse(text), meta);
+  assert.equal(noFixChanges(o.wt, JSON.parse(text)), 'no changes: missing facts');
+  assert.equal(git(o.wt, 'status', '--porcelain'), '');
+});
+
+test('zero fixed findings discard staged and unstaged changes', (t) => {
+  const { o } = fixture(t);
+  writeFileSync(join(o.wt, 'a.txt'), 'changed\n');
+  git(o.wt, 'add', 'a.txt');
+  writeFileSync(join(o.wt, 'a.txt'), 'changed again\n');
+  assert.equal(noFixChanges(o.wt, { fixed: [], skipped: [{ id: 1, reason: 'unsafe' }] }), 'no changes: unsafe');
+  assert.equal(readFileSync(join(o.wt, 'a.txt'), 'utf8'), 'x\n');
+  assert.equal(git(o.wt, 'status', '--porcelain'), '');
 });
 
 test('forbidden API edit reaches verify, exhausts rounds, and resets the worktree', async (t) => {

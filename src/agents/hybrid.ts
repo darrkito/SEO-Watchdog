@@ -22,7 +22,7 @@ export type HybridDeps = {
   root: string;
   log: (m: string) => void;
 };
-export type HybridInput = { planPrompt: string; revisePrompt?: string; patchContext?: string; rules: string; allowedPaths: string[]; maxRounds?: number; apply?: 'code' | 'codex' };
+export type HybridInput = { planPrompt: string; revisePrompt?: string; patchContext?: string; rules: string; allowedPaths: string[]; maxRounds?: number; apply?: 'code' | 'codex'; allowEmpty?: (reply: string) => boolean };
 export type HybridResult = { orders: WorkOrder[]; review: Review; stages: { plans: number; patches: number; revisions: number; executions: number; reviews: number; rounds: number } };
 
 export function revisePrompt(problems: string[], diff: string, ctx: { planPrompt: string; previousOrder: WorkOrder }): string {
@@ -51,7 +51,7 @@ export async function runHybrid(d: HybridDeps, input: HybridInput): Promise<Hybr
         + problems.join('\n- ') + '\nReturn the COMPLETE corrected order (JSON only).' : '');
       const reply = await ask(prompt);
       let order: WorkOrder;
-      try { order = parseOrder(reply, { allowedPaths: input.allowedPaths }); }
+      try { order = parseOrder(reply, { allowedPaths: input.allowedPaths, allowEmpty: input.allowEmpty?.(reply) }); }
       catch (e) { problems = [(e as Error).message]; continue; }
       d.stage?.('checking-order');
       problems = preflightOrder(order, d.root);
@@ -87,6 +87,7 @@ export async function runHybrid(d: HybridDeps, input: HybridInput): Promise<Hybr
   let order = await getOrder((prompt) => { stages.plans++; d.stage?.('planning', `attempt ${stages.plans}`); return d.plan(prompt); }, input.planPrompt);
   for (;;) {
     orders.push(order);
+    if (!order.steps.length) return { orders, review: { ok: true, problems: [] }, stages };
     let problems: string[];
     if ((input.apply ?? 'code') === 'code') {
       d.stage?.('building', `round ${stages.rounds + 1}`);

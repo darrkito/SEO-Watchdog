@@ -67,7 +67,7 @@ function verdict(db: DatabaseSync, site: Site, c: Counts, run?: Run): { sev: Sev
     return { sev: 'critical', text: `${ruleInfo(first.rule_id).title}: ${plural(first.n, 'page')}${first.items[0]?.subject === '' ? ' (site-wide)' : ''}${more}.` };
   }
   if (c.warn) return { sev: 'warn', text: `No urgent problems. ${plural(c.warn, 'thing')} worth improving.` };
-  return { sev: 'good', text: 'All clear. No problems found in the last check.' };
+  return { sev: 'good', text: c.info ? `No problems. ${plural(c.info, 'minor note')} on the Issues tab.` : 'All clear. No problems found in the last check.' };
 }
 
 const countChips = (c: Counts) => h`<div class="counts">
@@ -118,6 +118,7 @@ export function sitePage(db: DatabaseSync, site: Site, tab: string, showAll: boo
       <div class="card stat"><div class="v">${run.stats.pages ?? 0}</div><div class="k">pages checked ${ago(run.finished_at)}</div></div>
       ${site.kind === 'own' ? h`<div class="card stat"><div class="v">${c.critical}</div><div class="k">problems to fix now</div></div>
       <div class="card stat"><div class="v">${c.warn}</div><div class="k">things to improve</div></div>
+      <div class="card stat"><div class="v">${c.info}</div><div class="k">minor notes</div></div>
       <div class="card stat"><div class="v">${run.stats.resolved ?? 0}</div><div class="k">fixed since the check before</div></div>` : ''}
       <div class="card stat"><div class="v">${run.stats.events ?? 0}</div><div class="k">changes found in the last check</div></div></div>` : '';
   const body = active === 'overview' ? h`${sections?.overview ?? ''}${stats}<h2>Health trend</h2><div class="card">${trendChart(trend)}</div>` : active === 'content' ? sections?.content ?? h`` : active === 'search' ? searchTab(db, site) : active === 'ai' ? h`${aiSection(db, site.id, !!cfg?.clarity)}${answersTab(db, site)}` : active === 'speed' ? speedTab(db, site) : active === 'issues' ? h`<p><a href="?tab=changes">What changed</a> · <a href="?tab=checks">Site checks</a> · <a href="?tab=pages">All pages</a></p>${issuesTab(db, site, trend)}` : active === 'competitors' ? h`${competitorsTab(db, site)}<h2>How to win</h2>${winTab(db, site)}` : active === 'settings' ? h`${sections?.settings ?? ''}${cfg ? h`${autoExplanation()}${autoCard(db, site)}` : ''}${competitorsTab(db, site)}<h2>Muted rules</h2>${muted.map(g => h`<form method="post" action="/site/${site.id}/unmute"><input type="hidden" name="rule" value="${g.rule_id}">${ruleInfo(g.rule_id).title} <button class="btn">Unmute</button></form>`)}` : active === 'changes' ? changesTab(db, site, showAll) : active === 'checks' ? checksTab(db, site, run) : pagesTab(db, site);
@@ -146,7 +147,7 @@ function issuesTab(db: DatabaseSync, site: Site, trend: { at: string; critical: 
   const fixed = db.prepare("SELECT rule_id, subject, resolved_at FROM findings WHERE site_id = ? AND status = 'resolved' AND resolved_at >= datetime('now', '-14 days') ORDER BY resolved_at DESC LIMIT 15").all(site.id) as any[];
   const muted = groups(db, site.id, 'muted');
   const canFix = site.kind === 'own' && capable(site, 'fixer');
-  const openFixable = Math.min(40, gs.filter((g) => !AGENT_SKIPS.includes(g.rule_id)).reduce((a, g) => a + g.n, 0));
+  const openFixable = gs.filter((g) => !AGENT_SKIPS.includes(g.rule_id)).reduce((a, g) => a + g.n, 0);
   return h`
     ${trend.length ? h`<div class="card">${trendChart(trend)}</div>` : ''}
     ${canFix && gs.length ? h`<form id="fixform" method="post" action="/site/${site.id}/fix"></form>
@@ -156,7 +157,7 @@ function issuesTab(db: DatabaseSync, site: Site, trend: { at: string; critical: 
     ${!gs.length ? h`<div class="card empty">${chip('good')} Nothing to fix. The watchdog will tell you as soon as something breaks.</div>` : ''}
     ${section('critical', 'Fix now', 'These stop pages from showing up in Google, or break the site for visitors.')}
     ${section('warn', 'Worth improving', 'Not urgent, but each one costs you some visibility in search or AI answers.')}
-    ${gs.some((g) => g.severity === 'info') ? h`<details><summary><h2 style="display:inline">Notes</h2> <span class="muted small">small things, when you have time</span></summary>
+    ${gs.some((g) => g.severity === 'info') ? h`<details${gs.every((g) => g.severity === 'info') ? raw(' open') : ''}><summary><h2 style="display:inline">Notes (${gs.filter((g) => g.severity === 'info').reduce((a, g) => a + g.n, 0)})</h2> <span class="muted small">small things, when you have time</span></summary>
       ${gs.filter((g) => g.severity === 'info').map((g) => issueCard(site, g, canFix))}</details>` : ''}
     ${fixed.length ? h`<h2>Recently fixed</h2><div class="card"><ul class="urls">${fixed.map((f) => h`<li><span class="u">${chip('good', 'Fixed')} ${ruleInfo(f.rule_id).title}${f.subject ? h` · <a href="/site/${site.id}/page?url=${encodeURIComponent(f.subject)}">${pathOf(f.subject)}</a>` : ''}</span><span class="m">${ago(f.resolved_at)}</span></li>`)}</ul></div>` : ''}
     ${muted.length ? h`<h2>Muted</h2><div class="card"><ul class="urls">${muted.map((g) => h`<li><span class="u">${ruleInfo(g.rule_id).title} · ${plural(g.n, 'page')}</span>

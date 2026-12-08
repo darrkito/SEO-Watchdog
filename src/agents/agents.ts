@@ -720,6 +720,12 @@ ${extra}`,
 
 
 // ---------- fixer ----------
+export function noFixChanges(wt: string, meta: { fixed?: unknown; skipped?: unknown }): string | null {
+  if (!Array.isArray(meta.fixed) || meta.fixed.length) return null;
+  git(wt, 'reset', '--hard');
+  const reasons = Array.isArray(meta.skipped) ? meta.skipped.map((s) => typeof s?.reason === 'string' ? s.reason : '').filter(Boolean).join('; ').slice(0, 200) : '';
+  return `no changes: ${reasons || 'no findings fixed'}`;
+}
 function rebuildFix(cfg: AgentSite, wt: string): string | null {
   if (!cfg.regenerateFrom || !cfg.postEdit) return null;
   try { cfg.postEdit(wt, { slug: '', improve: false, merge: null }); return null; }
@@ -794,7 +800,12 @@ export async function fixerHybridText(c: Ctx, o: { cfg: AgentSite; wt: string; l
   deps.revise = async (p) => stripOrderDerived(await originalRevise(p), o.cfg.derivedPaths);
   const plan = deps.plan;
   deps.plan = async (p) => { const reply = await plan(p); planReplies.push(reply); return reply; };
-  try { await runHybrid(deps, { planPrompt, rules: o.cfg.fixRules ?? o.cfg.rules, allowedPaths: o.cfg.fixPaths ?? ['*'], apply: process.env.AGENT_APPLY === 'codex' ? 'codex' : 'code' }); }
+  try { await runHybrid(deps, { planPrompt, rules: o.cfg.fixRules ?? o.cfg.rules, allowedPaths: o.cfg.fixPaths ?? ['*'], apply: process.env.AGENT_APPLY === 'codex' ? 'codex' : 'code', allowEmpty: (reply) => {
+    try {
+      const { meta } = extractJson<{ meta?: { fixed?: unknown; skipped?: unknown } }>(reply);
+      return Array.isArray(meta?.fixed) && meta.fixed.length === 0 && Array.isArray(meta.skipped) && meta.skipped.length > 0 && meta.skipped.every((s: any) => s && typeof s.reason === 'string' && s.reason.trim());
+    } catch { return false; }
+  } }); }
   catch (e) {
     git(o.wt, 'reset', '--hard');
     git(o.wt, 'clean', '-fd', '-e', 'node_modules');
@@ -835,7 +846,10 @@ ${cfg.fixRules ?? cfg.rules}
 Respeta el posicionamiento del brief (no cambies el enfoque de la marca, solo corrige lo técnico/SEO).${audience(c)}
 Responde SOLO con JSON: {"fixed":[ids],"skipped":[{"id":n,"reason":"..."}]}`,
   });
+  const meta = (() => { try { return extractJson<{ fixed?: number[]; skipped?: unknown[] }>(text); } catch { return {} as { fixed?: number[]; skipped?: unknown[] }; } })();
   let files = changedFiles(wt);
+  const noChanges = noFixChanges(wt, meta);
+  if (noChanges) return noChanges;
   if (!files.length) { git(wt, 'reset', '--hard'); return `no changes (${text.slice(0, 200)})`; }
   const forbidden = files.filter((f) => !pathAllowed(cfg.derivedPaths ?? [], f) && (FORBIDDEN.test(f) || (cfg.fixPaths && !pathAllowed(cfg.fixPaths, f))));
   const rebuild = forbidden.length ? null : rebuildFix(cfg, wt);
@@ -843,7 +857,6 @@ Responde SOLO con JSON: {"fixed":[ids],"skipped":[{"id":n,"reason":"..."}]}`,
   const diff = git(wt, 'diff', '--cached');
   const err = rebuild ?? typecheck(cfg), lint = lintAdded(diff, cfg.lintPaths, cfg.derivedPaths);
   if (forbidden.length || err || lint.length) { git(wt, 'reset', '--hard'); throw new Error(`fix rejected by checks: ${[...forbidden.map((f) => `forbidden ${f}`), err ? `typecheck ${err.slice(0, 200)}` : '', ...lint].filter(Boolean).join('; ')}`); }
-  const meta = (() => { try { return extractJson<{ fixed?: number[]; skipped?: unknown[] }>(text); } catch { return {} as { fixed?: number[]; skipped?: unknown[] }; } })();
   commit(wt, `seo(fix): ${meta.fixed?.length ?? files.length} watchdog findings\n\nFindings: ${(meta.fixed ?? []).join(', ')}`);
   const held = holdBackDraftConflicts(c.db, c.site.id, cfg);
   if (files.every((f) => held.includes(f))) return `no changes: held back, a draft is waiting on ${held.join(', ')}`;
