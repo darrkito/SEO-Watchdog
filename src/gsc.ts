@@ -15,7 +15,7 @@ async function token(keyFile: string, scope = SCOPE): Promise<string> {
   const jwt = `${unsigned}.${createSign('RSA-SHA256').update(unsigned).sign(key.private_key).toString('base64url')}`;
   const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }) });
   const j: any = await r.json();
-  if (!r.ok) throw new Error(`Google auth failed: ${j.error_description ?? j.error ?? r.status}`);
+  if (!r.ok) throw new Error(`Google auth failed: ${r.status} ${j.error_description ?? j.error ?? ""}`);
   return j.access_token;
 }
 
@@ -79,4 +79,16 @@ export async function submitSitemap(keyFile: string, property: string, sitemapUr
   const t = await token(keyFile, WRITE_SCOPE);
   const r = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(property)}/sitemaps/${encodeURIComponent(sitemapUrl)}`, { method: 'PUT', headers: { authorization: `Bearer ${t}` } });
   if (!r.ok) throw new Error(`${r.status} ${((await r.json().catch(() => ({}))) as any).error?.message ?? ''}`.trim());
+}
+
+/** Inspect one URL using the read-only Search Console scope. */
+export async function inspectUrl(keyFile: string, property: string, url: string): Promise<{ verdict?: string; coverageState?: string; lastCrawlTime?: string }> {
+  const t = await token(keyFile);
+  const r = await fetch('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', {
+    method: 'POST', headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ inspectionUrl: url, siteUrl: property, languageCode: 'en-US' }),
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Search Console inspection: ${r.status} ${j.error?.message ?? ''}`);
+  return j.inspectionResult?.indexStatusResult ?? {};
 }

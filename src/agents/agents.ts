@@ -1,3 +1,4 @@
+import { checkIndex } from './index.ts';
 import { measuring } from './measuring.ts';
 export { measuring } from './measuring.ts';
 import { systemPrompt, EFFORT, MODEL, type Role } from './templates/roles.ts';
@@ -1100,5 +1101,5 @@ export async function publish(db: DatabaseSync, approvalId: number): Promise<str
   }
 }
 
-export const AGENTS: Record<string, AgentFn> = { crawl: crawlAgent, collect: collectAgent, ai: aiAgent, analyst: analystAgent, researcher: researcherAgent, writer: writerAgent, fixer: fixerAgent, improver: improverAgent };
+export const AGENTS: Record<string, AgentFn> = { crawl: crawlAgent, collect: collectAgent, index: async ({ db, site }) => checkIndex(db, site), ai: aiAgent, analyst: analystAgent, researcher: researcherAgent, writer: writerAgent, fixer: fixerAgent, improver: improverAgent };
 export const LLM_AGENTS = new Set(['analyst', 'researcher', 'writer', 'fixer', 'improver']);

@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS pages (
   id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
   url TEXT NOT NULL, first_seen TEXT NOT NULL DEFAULT (datetime('now')), last_seen TEXT,
   in_sitemap INTEGER NOT NULL DEFAULT 0, UNIQUE (site_id, url));
+CREATE TABLE IF NOT EXISTS index_status (
+  site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, url TEXT NOT NULL,
+  verdict TEXT, state TEXT, last_crawl TEXT, checked_at TEXT, dropped_at TEXT, PRIMARY KEY(site_id, url));
 CREATE TABLE IF NOT EXISTS snapshots (
   id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
   run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
