@@ -12,7 +12,10 @@ export function todayPage(db: DatabaseSync, msg?: { error?: string; ok?: string 
   const questions = db.prepare("SELECT * FROM questions WHERE status = 'open' ORDER BY created_at, id").all() as any[];
   const jobs = listJobs(db), delayed = jobs.waiting.filter(j => j.note), trouble = [...jobs.failed, ...delayed];
   const urgent = db.prepare("SELECT site_id, COUNT(*) n, group_concat(message, char(10)) messages FROM findings WHERE status = 'open' AND severity = 'critical' GROUP BY site_id ORDER BY site_id").all() as any[];
+  const autoSites = configured.filter(s => (db.prepare("SELECT mode FROM auto_settings WHERE site_id = ?").get(s.id) as any)?.mode === 'auto');
+  const holds = pending.filter(a => { try { return !!JSON.parse(a.payload_json).autoAt; } catch { return false; } }).length;
   return layout('Today', h`<h1>Today</h1>${msg?.error ? h`<div class="banner warn">${msg.error}</div>` : ''}${msg?.ok ? h`<div class="banner info">${msg.ok}</div>` : ''}
+    <p>Auto: ${autoSites.length ? autoSites.map(s => name(s.id)).join(', ') : 'none'} · ${holds} draft${holds === 1 ? '' : 's'} on hold</p>
     ${!pending.length && !questions.length && !trouble.length && !urgent.length ? h`<div class="card empty">Nothing needs you.</div>` : ''}
     ${pending.length ? h`<h2>Waiting for approval (${pending.length})</h2><div class="card"><ul>${pending.slice(0, 3).map(a => h`<li>${a.title}</li>`)}</ul><a class="btn primary" href="/approve">Review drafts</a></div>${safeControl(db, pending)}` : ''}
     ${questions.length ? h`<h2>Questions for you</h2>${questions.map(q => h`<div class="card"><b>${name(q.site_id)} · ${q.topic_title}</b><p>${q.question}</p><form method="post" action="/agents/question"><input type="hidden" name="site" value="${q.site_id}"><input type="hidden" name="id" value="${q.id}"><textarea name="answer" maxlength="1000"></textarea><div><button class="btn primary" name="action" value="answer">Save answer</button> <button class="btn" name="action" value="drop">No answer, drop it</button></div></form></div>`)}` : ''}

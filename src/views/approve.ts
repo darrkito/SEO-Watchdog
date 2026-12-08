@@ -1,3 +1,4 @@
+import { autoBlockers, autoSettings } from '../agents/auto.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { h, layout, ago, type Html } from '../html.ts';
 import { addedBlocks } from '../agents/agents.ts';
@@ -46,10 +47,17 @@ export function approvalCard(db: DatabaseSync, a: any, siteName?: string): Html 
   const all = content.flatMap(x => x.blocks), first: Block[] = [], rest: Block[] = []; let n = 0;
   for (const b of all) { if (n >= 600) rest.push(b); else if (n + b.text.length > 600) { const cut = 600 - n; first.push({ ...b, text: b.text.slice(0, cut) }); rest.push({ ...b, text: b.text.slice(cut) }); } else first.push(b); n += b.text.length; }
   const render = (blocks: Block[]) => blocks.map(b => b.kind === 'heading' ? h`<h4>${b.text}</h4>` : h`<p>${b.text}</p>`);
+  const warnings = db ? draftWarnings(db, a) : [];
+  let autoInfo: Html | string = '';
+  if (db && autoSettings(db, a.site_id).mode === 'auto') {
+    if (p.autoAt && Number.isFinite(Date.parse(p.autoAt))) { const when = new Date(p.autoAt), mins = Math.max(0, Math.ceil((+when - Date.now()) / 60000)), time = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(when); autoInfo = h`<div class="banner info">Publishes automatically ${mins ? `in ${Math.floor(mins / 60) ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `${mins} min`}` : 'now'} (${time} Mexico City)<form method="post" action="/agents/auto-cancel"><input type="hidden" name="id" value="${a.id}"><button class="btn">Cancel, I'll decide</button></form></div>`; }
+    else { let reasons: string[]; try { reasons = p.autoCancelled ? ['Automatic publishing was cancelled.'] : autoBlockers(db, a, undefined); } catch { reasons = ['This draft could not be checked.']; } const remaining = reasons.filter(reason => !warnings.includes(reason)); if (remaining.length) autoInfo = h`<div class="banner info">Waits for you: ${remaining.join(' ')}</div>`; else if (!warnings.length) autoInfo = h`<div class="banner info">Will be scheduled within a minute.</div>`; }
+  }
   const type = a.kind === 'post' ? String(a.title).startsWith('New post:') ? 'New post' : 'Update' : a.kind === 'fix' ? 'Fix' : 'Page';
   return h`<div class="card" id="approval-${a.id}" style="margin-bottom:12px"><div class="row"><h3>${a.title}</h3><span class="muted small">${siteName ?? cfg?.label ?? ''} · ${type} · ${ago(a.created_at)}</span></div>
+    ${autoInfo}
     ${newPosts !== null ? h`<p class="small muted">${newPosts} new posts published on this site in the last 7 days.</p>` : ''}
-    ${(db ? draftWarnings(db, a) : []).map(w => h`<div class="banner warn">${w}</div>`)}
+    ${warnings.map(w => h`<div class="banner warn">${w}</div>`)}
     ${all.length ? h`${render(first)}${rest.length ? h`<details><summary>Read all</summary>${render(rest)}</details>` : ''}` : h`<pre style="white-space:pre-wrap;overflow-wrap:anywhere">${a.diff ?? ''}</pre>`}
     <details><summary>Details and raw diff</summary>${p.urls?.[0] ? h`<p>Live page: <a href="${p.urls[0]}" target="_blank" rel="noopener">${p.urls[0]}</a></p>` : ''}${p.publishAt ? h`<p>Scheduled: ${p.publishAt}</p>` : ''}<p>Files: ${(p.files ?? []).join(', ')}</p>${p.hybrid ? h`<p>Built in hybrid mode: ${p.hybrid.plans} plan, ${p.hybrid.executions} Codex run(s), ${p.hybrid.reviews} review(s), ${p.hybrid.rounds} extra round(s).</p>${p.hybrid.analysis ? h`<p>${p.hybrid.analysis}</p>` : ''}` : ''}${p.claims?.length ? h`<p>Facts relied on:</p><ul>${p.claims.map((c: any) => h`<li>${c.claim} · ${c.source}</li>`)}</ul>` : ''}${p.hybrid?.reviewNotes?.length ? h`<p>Claude's review notes:</p><ul>${p.hybrid.reviewNotes.map((x: string) => h`<li>${x}</li>`)}</ul>` : ''}<pre style="overflow-x:auto;white-space:pre-wrap">${a.diff ?? ''}</pre></details>
     <div class="row" style="justify-content:flex-start;margin-top:8px"><form method="post" action="/agents/decide"><input type="hidden" name="id" value="${a.id}"><input type="hidden" name="action" value="approve"><button class="btn primary">Approve and publish</button></form><form method="post" action="/agents/decide"><input type="hidden" name="id" value="${a.id}"><input type="hidden" name="action" value="reject"><button class="btn">Reject</button></form></div></div>`;

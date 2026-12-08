@@ -59,6 +59,9 @@ CREATE TABLE IF NOT EXISTS serp_pages (
 CREATE TABLE IF NOT EXISTS agent_settings (
   agent TEXT NOT NULL, site_id INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
   autonomy TEXT NOT NULL DEFAULT 'approve' CHECK (autonomy IN ('approve','auto')), PRIMARY KEY (agent, site_id));
+CREATE TABLE IF NOT EXISTS auto_settings (
+  site_id INTEGER PRIMARY KEY, mode TEXT NOT NULL DEFAULT 'manual' CHECK (mode IN ('manual','auto')),
+  new_posts INTEGER NOT NULL DEFAULT 2, rewrites INTEGER NOT NULL DEFAULT 3, retitles INTEGER NOT NULL DEFAULT 5, hold_hours INTEGER NOT NULL DEFAULT 3);
 CREATE TABLE IF NOT EXISTS agent_runs (
   id INTEGER PRIMARY KEY, agent TEXT NOT NULL, site_id INTEGER NOT NULL, slot TEXT,
   started_at TEXT NOT NULL DEFAULT (datetime('now')), finished_at TEXT,

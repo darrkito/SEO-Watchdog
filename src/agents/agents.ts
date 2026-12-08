@@ -521,7 +521,7 @@ export async function finishDraft(c: Ctx, topic: Draftable, publishAt: string, s
   commit(wt, `content(blog): ${topic.title}`);
   const slug = merge ?? meta.slug ?? topic.slug;
   const enSlug = enSlugFor(cfg, slug, meta.enSlug);
-  const id = approvalFor(c, 'post', `${topic.improve ? 'Improve' : merge ? 'Update' : 'New post'}: ${topic.title}`, { branch, slug, enSlug, topicId: topic.id ?? null, publishAt, files, claims: meta.claims ?? [], urls: cfg.blogUrl(slug, enSlug), marker: pickMarker(diff), ...extra }, diff);
+  const id = approvalFor(c, 'post', `${topic.improve ? 'Improve' : merge ? 'Update' : 'New post'}: ${topic.title}`, { branch, slug, enSlug, topicId: topic.id ?? null, publishAt, files, claims: meta.claims ?? [], urls: cfg.blogUrl(slug, enSlug), marker: pickMarker(diff), ...(topic.improveAction === 'retitle' ? { retitle: true } : {}), ...extra }, diff);
   if (topic.id) c.db.prepare("UPDATE topics SET status = 'drafted' WHERE id = ?").run(topic.id);
   await sendAlert(`✍️ Borrador listo para aprobar: ${topic.title} (${topic.improve ? 'mejora de post existente' : 'publicar ' + publishAt}). Revisa en el dashboard: /approve`);
   return `draft #${id} "${topic.title}" for ${publishAt}: ${files.length} files`;
@@ -1086,7 +1086,7 @@ export async function publish(db: DatabaseSync, approvalId: number): Promise<str
           if (live && cfg.indexnowKey) { try { note += `, ${await submitIndexNow(cfg, p.urls)}`; } catch (e) { note += `, IndexNow failed: ${String(e).slice(0, 120)}`; } }
         }
         note = (dep ? dep + '; ' : '') + note;
-        db.prepare("UPDATE approvals SET status = 'published', note = ?, decided_at = datetime('now') WHERE id = ?").run(note, a.id);
+        db.prepare("UPDATE approvals SET status = 'published', note = CASE WHEN note LIKE '%published by auto mode%' THEN ? || ' · published by auto mode' ELSE ? END, decided_at = datetime('now') WHERE id = ?").run(note, note, a.id);
         if (p.topicId) db.prepare("UPDATE topics SET status = 'published' WHERE id = ?").run(p.topicId);
         console.log(`[publish #${a.id}] ${note}`);
         await sendAlert(`✅ Publicado: ${a.title} (${note})`);

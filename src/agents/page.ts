@@ -1,3 +1,4 @@
+import { saveAuto } from './auto.ts';
 // Dashboard "Agents" tab: what each agent did, what waits for approval, and the controls (pause, autonomy, run now, kill switch).
 import { approvalCard } from '../views/approve.ts';
 export { approvalCard } from '../views/approve.ts';
@@ -169,6 +170,8 @@ ${aiSection(db, id, !!cfg.clarity)}${effectsSection(db, id)}${sellingSection(db,
 export function agentsPost(db: DatabaseSync, action: string, form: URLSearchParams): string {
   const agent = form.get('agent') ?? '', site = Number(form.get('site'));
   const known = () => { if (!ALL_AGENTS.includes(agent) || !agentSites(db).some((s) => s.id === site)) throw new Error('Unknown agent or site.'); };
+  if (action === 'auto') { if (!agentSites(db).some(s => s.id === site)) throw new Error('Unknown site.'); saveAuto(db, site, form); return 'Auto settings saved.'; }
+  if (action === 'auto-cancel') { const id = Number(form.get('id')), a = db.prepare("SELECT * FROM approvals WHERE id = ? AND status = 'pending'").get(id) as any; if (!a) throw new Error('Draft is no longer pending.'); const p = JSON.parse(a.payload_json); delete p.autoAt; p.autoCancelled = true; db.prepare('UPDATE approvals SET payload_json = ? WHERE id = ?').run(JSON.stringify(p), id); return 'Automatic publishing cancelled.'; }
   if (action === 'approve-safe') {
     let queued = 0, skipped = 0;
     for (const value of new Set(form.getAll('id'))) {
