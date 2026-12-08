@@ -1,3 +1,5 @@
+import { speedTab, answersTab } from './check-views.ts';
+import { aiSection } from './agents/page.ts';
 import { searchTab } from './search.ts';
 import { autoCard, autoExplanation } from './agents/auto.ts';
 import { todayPage } from './views/today.ts';
@@ -108,9 +110,9 @@ export function sitePage(db: DatabaseSync, site: Site, tab: string, showAll: boo
   const isRunning = running.has(site.id) || discovering.has(site.id);
   const parent = site.parent_site_id ? (db.prepare('SELECT * FROM sites WHERE id = ?').get(site.parent_site_id) as Site | undefined) : undefined;
   const cfg = cfgOf(site), sections = cfg ? siteAgentSections(db, site, showAll, allTopics) : null;
-  const tabs = site.kind === 'own' ? ['overview', ...(cfg && (capable(site, 'writer') || capable(site, 'improver')) ? ['content'] : []), ...(site.gsc_property ? ['search'] : []), 'issues', 'competitors', 'settings'] : ['overview', 'issues'];
+  const tabs = site.kind === 'own' ? ['overview', ...(cfg && (capable(site, 'writer') || capable(site, 'improver')) ? ['content'] : []), ...(site.gsc_property ? ['search'] : []), 'ai', 'speed', 'issues', 'competitors', 'settings'] : ['overview', 'issues'];
   const active = tab === 'win' ? 'competitors' : [...tabs, 'changes', 'checks', 'pages'].includes(tab) ? tab : 'overview';
-  const label: Record<string, string> = { overview: 'Overview', content: 'Content', search: 'Search', issues: 'Issues', competitors: 'Competitors', settings: 'Settings' };
+  const label: Record<string, string> = { overview: 'Overview', content: 'Content', search: 'Search', ai: 'AI', speed: 'Speed', issues: 'Issues', competitors: 'Competitors', settings: 'Settings' };
   const muted = groups(db, site.id, 'muted');
   const stats = run ? h`<div class="stats site-stats">
       <div class="card stat"><div class="v">${run.stats.pages ?? 0}</div><div class="k">pages checked ${ago(run.finished_at)}</div></div>
@@ -118,7 +120,7 @@ export function sitePage(db: DatabaseSync, site: Site, tab: string, showAll: boo
       <div class="card stat"><div class="v">${c.warn}</div><div class="k">things to improve</div></div>
       <div class="card stat"><div class="v">${run.stats.resolved ?? 0}</div><div class="k">fixed since the check before</div></div>` : ''}
       <div class="card stat"><div class="v">${run.stats.events ?? 0}</div><div class="k">changes found in the last check</div></div></div>` : '';
-  const body = active === 'overview' ? h`${sections?.overview ?? ''}${stats}<h2>Health trend</h2><div class="card">${trendChart(trend)}</div>` : active === 'content' ? sections?.content ?? h`` : active === 'search' ? searchTab(db, site) : active === 'issues' ? h`<p><a href="?tab=changes">What changed</a> · <a href="?tab=checks">Site checks</a> · <a href="?tab=pages">All pages</a></p>${issuesTab(db, site, trend)}` : active === 'competitors' ? h`${competitorsTab(db, site)}<h2>How to win</h2>${winTab(db, site)}` : active === 'settings' ? h`${sections?.settings ?? ''}${cfg ? h`${autoExplanation()}${autoCard(db, site)}` : ''}${competitorsTab(db, site)}<h2>Muted rules</h2>${muted.map(g => h`<form method="post" action="/site/${site.id}/unmute"><input type="hidden" name="rule" value="${g.rule_id}">${ruleInfo(g.rule_id).title} <button class="btn">Unmute</button></form>`)}` : active === 'changes' ? changesTab(db, site, showAll) : active === 'checks' ? checksTab(db, site, run) : pagesTab(db, site);
+  const body = active === 'overview' ? h`${sections?.overview ?? ''}${stats}<h2>Health trend</h2><div class="card">${trendChart(trend)}</div>` : active === 'content' ? sections?.content ?? h`` : active === 'search' ? searchTab(db, site) : active === 'ai' ? h`${aiSection(db, site.id, !!cfg?.clarity)}${answersTab(db, site)}` : active === 'speed' ? speedTab(db, site) : active === 'issues' ? h`<p><a href="?tab=changes">What changed</a> · <a href="?tab=checks">Site checks</a> · <a href="?tab=pages">All pages</a></p>${issuesTab(db, site, trend)}` : active === 'competitors' ? h`${competitorsTab(db, site)}<h2>How to win</h2>${winTab(db, site)}` : active === 'settings' ? h`${sections?.settings ?? ''}${cfg ? h`${autoExplanation()}${autoCard(db, site)}` : ''}${competitorsTab(db, site)}<h2>Muted rules</h2>${muted.map(g => h`<form method="post" action="/site/${site.id}/unmute"><input type="hidden" name="rule" value="${g.rule_id}">${ruleInfo(g.rule_id).title} <button class="btn">Unmute</button></form>`)}` : active === 'changes' ? changesTab(db, site, showAll) : active === 'checks' ? checksTab(db, site, run) : pagesTab(db, site);
   return layout(host(site.url), h`
     ${parent ? h`<p class="small"><a href="/site/${parent.id}?tab=competitors">← ${host(parent.url)} competitors</a></p>` : h`<p class="small"><a href="/">← All sites</a></p>`}
     <h1>${cfg?.label ?? host(site.url)}</h1>
@@ -127,6 +129,7 @@ export function sitePage(db: DatabaseSync, site: Site, tab: string, showAll: boo
     ${cfg && capable(site, 'fixer') ? h`<form method="post" action="/agents/fix-all"><input type="hidden" name="site" value="${site.id}"><button class="btn">Fix all issues</button></form>` : ''}
     ${cfg && capable(site, 'writer') ? h`<a class="btn" href="?tab=content#topics">Write a post</a>` : ''}
     ${cfg && capable(site, 'improver') ? h`<form method="post" action="/agents/improve-low"><input type="hidden" name="site" value="${site.id}"><input type="hidden" name="target" value="1"><button class="btn">Improve 3 posts</button></form>` : ''}
+    ${cfg && capable(site, 'answers') ? h`<form method="post" action="/agents/run"><input type="hidden" name="agent" value="answers"><input type="hidden" name="site" value="${site.id}"><button class="btn">Check AI answers</button></form>` : ''}
     ${site.kind === 'own' ? h`<form method="post" action="/site/${site.id}/resubmit"><button class="btn">Resubmit to Google</button></form>` : ''}</div>
     <nav class="tabs">${tabs.map((t) => h`<a href="?tab=${t}" class="${t === active ? 'on' : ''}">${label[t]}</a>`)}</nav>
     ${workingBanner(db, site.id)}

@@ -23,6 +23,14 @@ CREATE TABLE IF NOT EXISTS pages (
 CREATE TABLE IF NOT EXISTS index_status (
   site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, url TEXT NOT NULL,
   verdict TEXT, state TEXT, last_crawl TEXT, checked_at TEXT, dropped_at TEXT, PRIMARY KEY(site_id, url));
+CREATE TABLE IF NOT EXISTS speed (
+  site_id INTEGER NOT NULL, url TEXT NOT NULL, checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  score REAL, lcp_ms REAL, cls REAL, tbt_ms REAL, field_lcp_ms REAL, field_inp_ms REAL, field_cls REAL);
+CREATE INDEX IF NOT EXISTS speed_history ON speed(site_id, url, checked_at);
+CREATE TABLE IF NOT EXISTS ai_answers (
+  site_id INTEGER NOT NULL, question TEXT NOT NULL, checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  named INTEGER NOT NULL, cited_json TEXT NOT NULL, recommended_json TEXT NOT NULL, answer TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ai_answers_history ON ai_answers(site_id, question, checked_at);
 CREATE TABLE IF NOT EXISTS snapshots (
   id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
   run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,

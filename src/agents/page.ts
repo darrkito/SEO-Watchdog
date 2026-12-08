@@ -17,7 +17,7 @@ import { sellingPages } from './selling.ts';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const when = (a: string) => { const e = SCHEDULE.find((s) => s.agent === a)!; return `${e.days.length === 7 ? 'daily' : e.days.map((d) => DAYS[d]).join(' + ')} ${e.at} (Mexico City)`; };
-const LABEL: Record<string, string> = { index: 'Google index check', ai: 'AI traffic (Clarity)', improver: 'Post improver', crawl: 'Site check', collect: 'Data collector (Search Console + Bing)', analyst: 'Analyst', fixer: 'Fixer', researcher: 'Topic researcher', writer: 'Writer (Mon + Wed posts)' };
+const LABEL: Record<string, string> = { speed: 'Page speed check', answers: 'AI answer check', index: 'Google index check', ai: 'AI traffic (Clarity)', improver: 'Post improver', crawl: 'Site check', collect: 'Data collector (Search Console + Bing)', analyst: 'Analyst', fixer: 'Fixer', researcher: 'Topic researcher', writer: 'Writer (Mon + Wed posts)' };
 const SEG: Record<Segment, string> = { event: 'Event (target)', planner: 'Planners (target)', 'corporate-event': 'Company event (target)', bulk: 'Bulk / industrial', labels: 'Labels & stickers', other: '-' };
 const blogSection = (db: DatabaseSync, s: Site, all: boolean, short: string): Html => {
   const rows = blogScores(db, s), done = measuring(db, s.id);
@@ -108,7 +108,7 @@ export function fleetPage(db: DatabaseSync, msg?: { error?: string; ok?: string 
   return layout('Activity', h`<h1>Activity</h1>${flash}${workingBanner(db)}<h2>Queue</h2>${killCard(db)}<div class="card">${jobs.length ? jobs.map(j => h`<p>${j.label}${j.note ? ` · ${j.note}` : ''}</p>`) : h`<p class="muted">Nothing waiting.</p>`}</div>${failed.length ? h`<h2>Failed jobs</h2>${failed.map(j => h`<div class="card"><b>${j.label}</b><p>${j.error ?? ''}</p><form method="post" action="/agents/retry"><input type="hidden" name="id" value="${j.id}"><button class="btn">Retry</button></form></div>`)}` : ''}${runsList(db)}${decidedList(db)}<h2>Usage, last 7 days</h2><div class="card">${week.length ? h`<table><thead><tr><th>Agent</th><th>Runs</th><th>Tokens in</th><th>Tokens out</th><th>List-price value</th><th>Not ok</th></tr></thead><tbody>${week.map(w => h`<tr><td>${LABEL[w.agent] ?? w.agent}</td><td>${w.runs}</td><td>${fmt(w.tin)}</td><td>${fmt(w.tout)}</td><td>${LLM_AGENTS.has(w.agent) ? `$${w.cost}` : '-'}</td><td>${w.bad || ''}</td></tr>`)}</tbody></table><p class="muted small">Subscription usage: nothing is billed per token. List-price value compares API costs.</p>` : h`<p class="muted small">No runs yet.</p>`}</div>`, { refresh: inFlight().length ? 6 : undefined });
 }
 
-const aiSection = (db: DatabaseSync, siteId: number, measured: boolean): Html => {
+export const aiSection = (db: DatabaseSync, siteId: number, measured: boolean): Html => {
   if (!measured) return h`<h2>AI visits and WhatsApp clicks</h2><p class="muted small">Not measured: this site has no Clarity project.</p>`;
   const rows = db.prepare('SELECT date, sessions, ai_sessions, leads, ai_leads FROM ai_traffic WHERE site_id = ? AND days = 7 ORDER BY date DESC LIMIT 8').all(siteId) as { date: string; sessions: number; ai_sessions: number; leads: number | null; ai_leads: number | null }[];
   const pages = Object.entries(aiSummary(db, siteId)?.topChatGptPages ?? {});
@@ -135,6 +135,7 @@ export function siteAgentSections(db: DatabaseSync, site: Site, showAll = false,
   const writeCell = (t: any): Html => writing.has(t.id) ? chip('info', 'Writing…')
     : canWrite ? h`<form method="post" action="/agents/write-topic" style="margin:0"><input type="hidden" name="site" value="${id}"><input type="hidden" name="topic" value="${t.id}"><button class="btn link" title="The writer drafts this post now. You still approve it before anything goes live.">Write now</button></form>`
     : h`<span class="muted small" title="${cfg.pendingNote ?? ''}">Writer off</span>`;
+  const traffic = db.prepare('SELECT ai_sessions, leads FROM ai_traffic WHERE site_id = ? AND days = 7 ORDER BY date DESC LIMIT 1').get(id) as { ai_sessions: number; leads: number | null } | undefined;
   const issues = (db.prepare("SELECT COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity != 'info'").get(id) as { n: number }).n;
   const agentRow = (a: string) => {
     const last = db.prepare('SELECT * FROM agent_runs WHERE agent = ? AND site_id = ? ORDER BY id DESC LIMIT 1').get(a, id) as any;
@@ -152,7 +153,7 @@ export function siteAgentSections(db: DatabaseSync, site: Site, showAll = false,
     ${questions.map((q) => h`<div class="card"><b>${q.topic_title}</b><p>${q.question}</p><form method="post" action="/agents/question"><input type="hidden" name="site" value="${id}"><input type="hidden" name="id" value="${q.id}"><textarea name="answer" maxlength="1000"></textarea><div><button class="btn primary" name="action" value="answer">Save answer</button> <button class="btn" name="action" value="drop">No answer, drop it</button></div></form></div>`)}
     <p><a href="/approve">See all approvals →</a></p><h2>Waiting for you${pending.length ? ` (${pending.length})` : ''}</h2>
     ${pending.length ? pending.map((a) => approvalCard(db, a)) : h`<div class="card empty">Nothing to approve.</div>`}
-${aiSection(db, id, !!cfg.clarity)}${effectsSection(db, id)}${sellingSection(db, site, showAll, cfg.short)}`,
+<p><a href="?tab=ai">AI visits and WhatsApp clicks</a>: ${traffic ? `${traffic.ai_sessions} AI visits · ${traffic.leads ?? '–'} WhatsApp clicks (7 days)` : 'No traffic snapshot yet'}.</p>${effectsSection(db, id)}${sellingSection(db, site, showAll, cfg.short)}`,
     settings: h`<h2>Agents</h2>    ${cfg.pendingNote ? h`<div class="banner info">${cfg.pendingNote}</div>` : ''}
     <div class="card" style="overflow-x:auto"><table><thead><tr><th>Agent</th><th>Last run</th><th>Status</th><th>Autonomy</th><th></th></tr></thead><tbody>
       ${ALL_AGENTS.filter((a) => capable(site, a)).map(agentRow)}</tbody></table></div>
