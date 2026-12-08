@@ -5,16 +5,20 @@ import { dailyRows } from '../gsc.ts';
 
 const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 
-/** First run backfills 90 days; later runs re-pull the last 7 (GSC revises recent days). Returns rows written per source. */
-export async function collect(db: DatabaseSync, site: Site): Promise<{ gsc: number; bing: number }> {
-  const res = { gsc: 0, bing: 0 };
+/** First runs backfill each source; later runs re-pull recent days (GSC revises them). */
+export async function collect(db: DatabaseSync, site: Site, getRows: typeof dailyRows = dailyRows): Promise<{ gsc: number; gscPage: number; gscSite: number; bing: number }> {
+  const res = { gsc: 0, gscPage: 0, gscSite: 0, bing: 0 };
   const put = db.prepare('INSERT OR REPLACE INTO metrics (site_id, source, date, query, page, clicks, impressions, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   if (site.gsc_key && site.gsc_property) {
-    const have = (db.prepare("SELECT COUNT(*) n FROM metrics WHERE site_id = ? AND source = 'gsc'").get(site.id) as { n: number }).n;
-    const rows = await dailyRows(site.gsc_key, site.gsc_property, site.url, day(have ? 9 : 92), day(2));
-    db.exec('BEGIN');
-    try { for (const r of rows) put.run(site.id, 'gsc', r.date, r.query, r.page, r.clicks, r.impressions, r.position); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
-    res.gsc = rows.length;
+    for (const [source, result, dimensions, backfill] of [
+      ['gsc', 'gsc', ['date', 'query', 'page'], 92], ['gsc_page', 'gscPage', ['date', 'page'], 486], ['gsc_site', 'gscSite', ['date'], 486],
+    ] as const) {
+      const have = (db.prepare('SELECT COUNT(*) n FROM metrics WHERE site_id = ? AND source = ?').get(site.id, source) as { n: number }).n;
+      const rows = await getRows(site.gsc_key, site.gsc_property, site.url, day(have ? 9 : backfill), day(2), [...dimensions]);
+      db.exec('BEGIN');
+      try { for (const r of rows) put.run(site.id, source, r.date, r.query, r.page, r.clicks, r.impressions, r.position); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+      res[result] = rows.length;
+    }
   }
   const key = process.env.BING_WEBMASTER_API_KEY;
   if (key) {

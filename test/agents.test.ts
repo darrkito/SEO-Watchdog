@@ -89,8 +89,11 @@ test('weeklySummary works on an empty database and reads metrics when present', 
   const d = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
   const put = db.prepare("INSERT INTO metrics VALUES (1, 'gsc', ?, ?, ?, ?, ?, ?)");
   put.run(d(3), 'etiquetas', 'https://x.mx/a', 2, 50, 12); put.run(d(10), 'etiquetas', 'https://x.mx/a', 1, 20, 14);
+  const aggregate = db.prepare("INSERT INTO metrics VALUES (1, ?, ?, '', ?, ?, ?, ?)");
+  for (const [date, clicks, impressions, position] of [[d(3), 4, 80, 12], [d(10), 3, 40, 14]] as const) { aggregate.run('gsc_site', date, '', clicks, impressions, position); aggregate.run('gsc_page', date, 'https://x.mx/a', clicks, impressions, position); }
   const s = weeklySummary(db, 1);
-  assert.equal(s.totals.now.i, 50); assert.equal(s.totals.before.i, 20);
+  assert.equal(s.pages.up[0].impressions, '40 -> 80');
+  assert.equal(s.totals.now.i, 80); assert.equal(s.totals.before.i, 40);
   assert.equal(s.strikingDistance[0].query, 'etiquetas');
   assert.equal(s.queries.up[0].impressions, '20 -> 50');
 });
@@ -246,7 +249,7 @@ test('post effects: impressions per day 28 days before vs since a published post
   db.prepare("INSERT INTO sites (id, url) VALUES (31, 'https://fx.example/')").run();
   const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
   db.prepare("INSERT INTO approvals (site_id, agent, kind, title, payload_json, diff, status, decided_at) VALUES (31, 'writer', 'post', 'Improve: Mi post', ?, '', 'published', ?)").run(JSON.stringify({ urls: ['https://fx.example/blog/mi-post'] }), day(30) + ' 12:00:00');
-  const put = db.prepare("INSERT INTO metrics VALUES (31, 'gsc', ?, 'q', 'https://fx.example/blog/mi-post', 0, ?, 10)");
+  const put = db.prepare("INSERT INTO metrics VALUES (31, 'gsc_page', ?, '', 'https://fx.example/blog/mi-post', 0, ?, 10)");
   put.run(day(40), 56); // before: 56 impressions in the 28 days before => 2/day
   put.run(day(10), 56); // after: 56 impressions over the ~28 days since => 2/day
   const fx = postEffects(db, 31);

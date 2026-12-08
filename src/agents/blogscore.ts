@@ -32,8 +32,8 @@ export function blogScores(db: DatabaseSync, site: Site): BlogRow[] {
   const run = (db.prepare("SELECT id FROM runs WHERE site_id = ? AND status = 'ok' ORDER BY id DESC LIMIT 1").get(site.id) as { id: number } | undefined)?.id;
   if (!run) return [];
   const host = new URL(site.url).hostname.replace(/^www\./, '');
-  const hasGsc = !!(db.prepare("SELECT 1 FROM metrics WHERE site_id = ? AND source = 'gsc' LIMIT 1").get(site.id));
-  const gscFor = db.prepare("SELECT COALESCE(SUM(impressions),0) impressions, COALESCE(SUM(clicks),0) clicks, COALESCE(SUM(position*impressions)/NULLIF(SUM(impressions),0),0) position FROM metrics WHERE site_id = ? AND source = 'gsc' AND date >= ? AND (page = ? OR page = ?)");
+  const hasGsc = !!(db.prepare("SELECT 1 FROM metrics WHERE site_id = ? AND source = 'gsc_page' LIMIT 1").get(site.id));
+  const gscFor = db.prepare("SELECT COALESCE(SUM(impressions),0) impressions, COALESCE(SUM(clicks),0) clicks, COALESCE(SUM(position*impressions)/NULLIF(SUM(impressions),0),0) position FROM metrics WHERE site_id = ? AND source = 'gsc_page' AND date >= ? AND (page = ? OR page = ?)");
   const topQ = db.prepare("SELECT query FROM metrics WHERE site_id = ? AND source = 'gsc' AND date >= ? AND (page = ? OR page = ?) GROUP BY query ORDER BY SUM(impressions) DESC LIMIT 1");
   const rows = db.prepare('SELECT p.url, s.extract_json FROM snapshots s JOIN pages p ON p.id = s.page_id WHERE s.run_id = ? AND s.status = 200').all(run) as { url: string; extract_json: string }[];
   const out: BlogRow[] = [];

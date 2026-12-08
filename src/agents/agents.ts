@@ -271,19 +271,19 @@ export const crawlAgent: AgentFn = async ({ db, site, log }) => {
   const t = alertText(r); if (t) await sendAlert(t);
   return `crawl #${r.runId} ${r.status}: ${r.pages} pages, ${r.newFindings.length} new / ${r.resolved.length} resolved findings`;
 };
-export const collectAgent: AgentFn = async ({ db, site }) => { const r = await collect(db, site); return `metrics: ${r.gsc} GSC rows, ${r.bing} Bing rows`; };
+export const collectAgent: AgentFn = async ({ db, site }) => { const r = await collect(db, site); return `metrics: ${r.gsc} GSC query rows, ${r.gscPage} GSC page rows, ${r.gscSite} GSC site rows, ${r.bing} Bing rows`; };
 
 // ---------- analyst ----------
 type Win = { c: number; i: number; p: number };
 const win = (db: DatabaseSync, id: number, from: string, to: string): Win =>
-  db.prepare("SELECT COALESCE(SUM(clicks),0) c, COALESCE(SUM(impressions),0) i, COALESCE(SUM(position*impressions)/NULLIF(SUM(impressions),0),0) p FROM metrics WHERE site_id = ? AND source = 'gsc' AND date BETWEEN ? AND ?").get(id, from, to) as Win;
+  db.prepare("SELECT COALESCE(SUM(clicks),0) c, COALESCE(SUM(impressions),0) i, COALESCE(SUM(position*impressions)/NULLIF(SUM(impressions),0),0) p FROM metrics WHERE site_id = ? AND source = 'gsc_site' AND date BETWEEN ? AND ?").get(id, from, to) as Win;
 const dayAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 /** Everything the analyst needs, computed in SQL so the model only interprets (cheap, and numbers are never invented). */
 export function weeklySummary(db: DatabaseSync, siteId: number, segments = true) {
   const cur = win(db, siteId, dayAgo(8), dayAgo(2)), prev = win(db, siteId, dayAgo(15), dayAgo(9));
-  const agg = (by: 'query' | 'page', from: string, to: string) => new Map((db.prepare(`SELECT ${by} k, SUM(clicks) c, SUM(impressions) i, SUM(position*impressions)/NULLIF(SUM(impressions),0) p FROM metrics WHERE site_id = ? AND source = 'gsc' AND date BETWEEN ? AND ? GROUP BY ${by}`).all(siteId, from, to) as any[]).map((r) => [r.k, r]));
+  const agg = (by: 'query' | 'page', from: string, to: string) => new Map((db.prepare(`SELECT ${by} k, SUM(clicks) c, SUM(impressions) i, SUM(position*impressions)/NULLIF(SUM(impressions),0) p FROM metrics WHERE site_id = ? AND source = '${by === 'page' ? 'gsc_page' : 'gsc'}' AND date BETWEEN ? AND ? GROUP BY ${by}`).all(siteId, from, to) as any[]).map((r) => [r.k, r]));
   const movers = (by: 'query' | 'page') => {
     const a = agg(by, dayAgo(8), dayAgo(2)), b = agg(by, dayAgo(15), dayAgo(9));
     const rows = [...new Set([...a.keys(), ...b.keys()])].map((k) => ({ k, di: (a.get(k)?.i ?? 0) - (b.get(k)?.i ?? 0), now: a.get(k), was: b.get(k) }));
@@ -291,7 +291,7 @@ export function weeklySummary(db: DatabaseSync, siteId: number, segments = true)
     return { up: rows.filter((x) => x.di > 0).sort((x, y) => y.di - x.di).slice(0, 8).map(fmt), down: rows.filter((x) => x.di < 0).sort((x, y) => x.di - y.di).slice(0, 8).map(fmt) };
   };
   const striking = [...agg('query', dayAgo(30), dayAgo(2)).values()].filter((r) => r.p >= 8 && r.p <= 20 && r.i >= 5).sort((a, b) => b.i - a.i).slice(0, 15).map((r) => ({ query: r.k, impressions: r.i, clicks: r.c, position: r1(r.p) }));
-  const seen = new Set((db.prepare("SELECT DISTINCT page FROM metrics WHERE site_id = ? AND source = 'gsc' AND date >= ?").all(siteId, dayAgo(30)) as { page: string }[]).map((r) => r.page.replace(/\/$/, '')));
+  const seen = new Set((db.prepare("SELECT DISTINCT page FROM metrics WHERE site_id = ? AND source = 'gsc_page' AND date >= ?").all(siteId, dayAgo(30)) as { page: string }[]).map((r) => r.page.replace(/\/$/, '')));
   const lastRun = (db.prepare("SELECT id FROM runs WHERE site_id = ? AND status = 'ok' ORDER BY id DESC LIMIT 1").get(siteId) as { id: number } | undefined)?.id;
   const noVis = lastRun ? (db.prepare('SELECT p.url FROM pages p JOIN snapshots s ON s.page_id = p.id AND s.run_id = ? WHERE p.site_id = ? AND p.in_sitemap = 1 AND s.status = 200').all(lastRun, siteId) as { url: string }[]).map((r) => r.url).filter((u) => !seen.has(u.replace(/\/$/, ''))) : [];
   const findings = db.prepare("SELECT rule_id, severity, COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity != 'info' GROUP BY rule_id, severity ORDER BY n DESC LIMIT 12").all(siteId);
@@ -304,7 +304,7 @@ export function weeklySummary(db: DatabaseSync, siteId: number, segments = true)
 export function postEffects(db: DatabaseSync, siteId: number) {
   const out: { post: string; kind: string; date: string; impressionsPerDay: string; clicksPerDay: string }[] = [];
   const rows = db.prepare("SELECT title, json_extract(payload_json, '$.urls[0]') url, substr(decided_at, 1, 10) d FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'published' AND decided_at BETWEEN datetime('now', '-120 days') AND datetime('now', '-14 days') ORDER BY decided_at DESC LIMIT 12").all(siteId) as { title: string; url: string | null; d: string }[];
-  const sum = db.prepare("SELECT COALESCE(SUM(impressions),0) i, COALESCE(SUM(clicks),0) c FROM metrics WHERE site_id = ? AND source = 'gsc' AND (page = ? OR page = ?) AND date BETWEEN ? AND ?");
+  const sum = db.prepare("SELECT COALESCE(SUM(impressions),0) i, COALESCE(SUM(clicks),0) c FROM metrics WHERE site_id = ? AND source = 'gsc_page' AND (page = ? OR page = ?) AND date BETWEEN ? AND ?");
   const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
   for (const r of rows) {
     if (!r.url) continue;
