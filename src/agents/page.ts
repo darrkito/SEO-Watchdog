@@ -2,7 +2,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { h, raw, layout, chip, ago, type Html, type Sev } from '../html.ts';
 import { SCHEDULE, ALL_AGENTS, agentSites, decide, runAgent, inFlight, cfgOf, capable, isPaused, resumeQueued } from './scheduler.ts';
-import { LLM_AGENTS, executorMode } from './agents.ts';
+import { LLM_AGENTS, executorMode, measuring } from './agents.ts';
 import { blogScores } from './blogscore.ts';
 import { TARGET, type Segment } from './audience.ts';
 import type { Site } from '../db.ts';
@@ -11,19 +11,16 @@ import { listJobs } from './jobs.ts';
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const when = (a: string) => { const e = SCHEDULE.find((s) => s.agent === a)!; return `${e.days.length === 7 ? 'daily' : e.days.map((d) => DAYS[d]).join(' + ')} ${e.at} (Mexico City)`; };
 const LABEL: Record<string, string> = { improver: 'Post improver', crawl: 'Site check', collect: 'Data collector (Search Console + Bing)', analyst: 'Analyst', fixer: 'Fixer', researcher: 'Topic researcher', writer: 'Writer (Mon + Wed posts)' };
-/** Slugs already being reworked (draft waiting) or reworked in the last 14 days: don't queue them again. */
-const recentlyImproved = (db: DatabaseSync, siteId: number): Set<string> => new Set((db.prepare("SELECT json_extract(payload_json, '$.slug') slug FROM approvals WHERE site_id = ? AND title LIKE 'Improve:%' AND status != 'rejected' AND created_at >= datetime('now', '-14 days')").all(siteId) as { slug: string }[]).map((r) => r.slug));
-
 const SEG: Record<Segment, string> = { event: 'Event (target)', planner: 'Planners (target)', 'corporate-event': 'Company event (target)', bulk: 'Bulk / industrial', labels: 'Labels & stickers', other: '-' };
 const blogSection = (db: DatabaseSync, s: Site, all: boolean, short: string): Html => {
-  const rows = blogScores(db, s), done = recentlyImproved(db, s.id);
+  const rows = blogScores(db, s), done = measuring(db, s.id);
   const working = new Set(inFlight().filter((k) => k.startsWith(`improver:${s.id}:`)).map((k) => k.split(':').slice(2).join(':')));
   const waiting = new Map((db.prepare("SELECT id, json_extract(payload_json, '$.slug') slug FROM approvals WHERE site_id = ? AND status = 'pending' AND title LIKE 'Improve:%'").all(s.id) as { id: number; slug: string }[]).map((r) => [r.slug, r.id]));
   if (!rows.length) return h`<p class="muted small">No blog posts crawled yet.</p>`;
   const tone = (n: number): Sev => (n >= 75 ? 'good' : n >= 55 ? 'warn' : 'critical');
   const avg = Math.round(rows.reduce((a, r) => a + r.score, 0) / rows.length);
   return h`<h2 id="blogs">Blog quality · ${new URL(s.url).hostname}</h2>
-    <p class="muted small">Score 0-100 per post (the owner's target customers are marked): structure (length, FAQ, schema, title, description, H1, internal links) and Google visibility. Average ${avg}. One click sends a post to the writer, which fixes exactly the listed reasons and leaves a draft for you to approve.</p>
+    <p class="muted small">Score 0-100 per post (the owner's target customers are marked): structure (schema, title, description, H1, internal links) and Google visibility. Average ${avg}. One click sends a post to the writer, which fixes exactly the listed reasons and leaves a draft for you to approve.</p>
     <div class="row" style="justify-content:flex-start;margin-bottom:10px">
       <form method="post" action="/agents/improve-low"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="target" value="1"><button class="btn primary">Improve the 3 lowest event posts</button></form>
       <form method="post" action="/agents/improve-low"><input type="hidden" name="site" value="${s.id}"><button class="btn">Improve the 3 lowest (any)</button></form></div>
@@ -31,7 +28,7 @@ const blogSection = (db: DatabaseSync, s: Site, all: boolean, short: string): Ht
     ${(all ? rows : rows.slice(0, 25)).map((r) => h`<tr><td class="num">${chip(tone(r.score), String(r.score))}</td>
       <td><a href="${r.url}" target="_blank" rel="noopener">${r.title}</a></td><td class="small">${TARGET.has(r.segment) ? chip('good', SEG[r.segment]) : SEG[r.segment]}</td><td class="small">${r.reasons.join('. ') || 'Nothing to fix'}</td>
       <td class="num small">${r.impressions ? `${r.impressions} views · ${r.clicks} clicks` : '-'}</td>
-      <td>${working.has(r.slug) ? chip('info', 'Working on it…') : waiting.has(r.slug) ? h`<a class="small" href="#approval-${waiting.get(r.slug)}">Draft waiting for you ↓</a>` : done.has(r.slug) ? h`<span class="muted small">Improved recently</span>` : h`<form method="post" action="/agents/improve"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="slug" value="${r.slug}"><button class="btn link">Improve</button></form>`}</td></tr>`)}
+      <td>${working.has(r.slug) ? chip('info', 'Working on it…') : waiting.has(r.slug) ? h`<a class="small" href="#approval-${waiting.get(r.slug)}">Draft waiting for you ↓</a>` : h`${done.has(r.slug) ? h`<span class="muted small">Changed ${done.get(r.slug)!.changed}, measuring until ${done.get(r.slug)!.until}</span>` : ''}<form method="post" action="/agents/improve"><input type="hidden" name="site" value="${s.id}"><input type="hidden" name="slug" value="${r.slug}"><button class="btn link">${done.has(r.slug) ? 'Improve anyway' : 'Improve'}</button></form>`}</td></tr>`)}
     </tbody></table>${rows.length > 25 ? h`<p class="muted small">${all ? `Showing all ${rows.length}.` : `Showing the 25 lowest of ${rows.length}.`} <a href="/agents/${short}?${all ? '' : 'all=1'}#blogs">${all ? 'Show only the 25 lowest' : `Show all ${rows.length}`}</a></p>` : ''}</div>`;
 };
 
@@ -52,10 +49,14 @@ const sev = (s: string): Sev => (s === 'ok' ? 'good' : s === 'failed' ? 'critica
 const fmt = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n ?? 0));
 const hostOf = (s: Site) => new URL(s.url).hostname;
 
-export function approvalCard(a: any, siteName?: string): Html {
+export function approvalCard(db: DatabaseSync, a: any, siteName?: string): Html {
   const p = JSON.parse(a.payload_json);
+  const recent = a.kind === 'post' && p.slug ? measuring(db, a.site_id, a.id).get(p.slug) : undefined;
+  const newPosts = a.kind === 'post' && a.title.startsWith('New post:') ? (db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'published' AND title LIKE 'New post:%' AND datetime(decided_at) >= datetime('now', '-7 days')").get(a.site_id) as { n: number }).n : null;
   return h`<div class="card" id="approval-${a.id}" style="margin-bottom:12px">
     <div class="row"><h3>${chip('info', a.kind === 'post' ? 'Post' : a.kind === 'page' ? 'Page' : 'Fix')} ${a.title}</h3><span class="muted small">${siteName ? `${siteName} · ` : ''}#${a.id} · ${ago(a.created_at)}</span></div>
+    ${recent ? h`<div class="banner warn">This post was changed on ${recent.changed}. Rewriting it again before ${recent.until} means we cannot tell whether either change worked. You can still publish.</div>` : ''}
+    ${newPosts !== null ? h`<p class="small muted">${newPosts} new posts published on this site in the last 7 days.</p>` : ''}
     ${p.urls?.[0] ? h`<p class="small">Post being changed: <a href="${p.urls[0]}" target="_blank" rel="noopener">${p.urls[0]}</a></p>` : ''}
     ${p.publishAt ? h`<p class="small">Scheduled for <b>${p.publishAt}</b>. Files: ${(p.files ?? []).join(', ')}</p>` : h`<p class="small">Files: ${(p.files ?? []).join(', ')}</p>`}
     ${p.hybrid ? h`<p class="small">Built in hybrid mode: ${p.hybrid.plans} plan, ${p.hybrid.executions} Codex run(s), ${p.hybrid.reviews} review(s), ${p.hybrid.rounds} extra round(s).</p>
@@ -121,7 +122,7 @@ export function agentsPage(db: DatabaseSync, msg?: { error?: string; ok?: string
     ${workingBanner(db)}${killCard(db)}
     <h2>Sites</h2><div class="grid-sites">${sites.map(card)}</div>
     <h2>Waiting for you${pending.length ? ` (${pending.length})` : ''}</h2>
-    ${pending.length ? pending.map((a) => approvalCard(a, nameOf(a.site_id))) : h`<div class="card empty">Nothing to approve.</div>`}
+    ${pending.length ? pending.map((a) => approvalCard(db, a, nameOf(a.site_id))) : h`<div class="card empty">Nothing to approve.</div>`}
     <h2>Usage, last 7 days</h2>
     <div class="card" style="overflow-x:auto">${week.length ? h`<table><thead><tr><th>Agent</th><th class="num">Runs</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">List-price value</th><th class="num">Not ok</th></tr></thead><tbody>
       ${week.map((w) => h`<tr><td>${LABEL[w.agent] ?? w.agent}</td><td class="num">${w.runs}</td><td class="num">${fmt(w.tin)}</td><td class="num">${fmt(w.tout)}</td><td class="num">${LLM_AGENTS.has(w.agent) ? `$${w.cost}` : '-'}</td><td class="num">${w.bad || ''}</td></tr>`)}</tbody></table>
@@ -160,7 +161,7 @@ export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: 
     ${msg?.error ? h`<div class="banner warn">${msg.error}</div>` : ''}${msg?.ok ? h`<div class="banner info">${msg.ok}</div>` : ''}
     ${workingBanner(db, id)}${killCard(db, id)}
     <h2>Waiting for you${pending.length ? ` (${pending.length})` : ''}</h2>
-    ${pending.length ? pending.map((a) => approvalCard(a)) : h`<div class="card empty">Nothing to approve.</div>`}
+    ${pending.length ? pending.map((a) => approvalCard(db, a)) : h`<div class="card empty">Nothing to approve.</div>`}
     <h2>Agents</h2>
     ${canFix ? h`<div class="row" style="justify-content:flex-start;margin-bottom:10px"><form method="post" action="/agents/fix-all"><input type="hidden" name="site" value="${id}"><button class="btn primary" ${issues ? '' : raw('disabled')}>Fix all issues now${issues ? ` (${issues})` : ''}</button></form>
       <a class="small" href="/site/${id}?tab=issues">Pick which ones to fix →</a></div>` : ''}
@@ -199,9 +200,11 @@ export function agentsPost(db: DatabaseSync, action: string, form: URLSearchPara
   }
   if (action === 'improve' || action === 'improve-low') {
     const s = agentSites(db).find((x) => x.id === site); if (!s || !capable(s, 'improver')) throw new Error('Post improvement is not enabled for this site.');
-    const rows = blogScores(db, s), done = recentlyImproved(db, s.id);
+    const rows = blogScores(db, s), done = measuring(db, s.id);
+    const waiting = new Set((db.prepare("SELECT json_extract(payload_json, '$.slug') slug FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'pending'").all(s.id) as { slug: string }[]).map((r) => r.slug));
+    const working = new Set(inFlight().filter((k) => k.startsWith(`improver:${s.id}:`)).map((k) => k.split(':').slice(2).join(':')));
     const onlyTarget = form.get('target') === '1';
-    const slugs = action === 'improve' ? [form.get('slug') ?? ''] : rows.filter((r) => !done.has(r.slug) && (!onlyTarget || TARGET.has(r.segment))).slice(0, 3).map((r) => r.slug);
+    const slugs = action === 'improve' ? [form.get('slug') ?? ''] : rows.filter((r) => r.reasons.length > 0 && !done.has(r.slug) && !waiting.has(r.slug) && !working.has(r.slug) && (!onlyTarget || TARGET.has(r.segment))).slice(0, 3).map((r) => r.slug);
     if (!slugs.length) throw new Error('No posts match: they are all improved or in progress.');
     if (slugs.some((x) => !rows.some((r) => r.slug === x))) throw new Error('That post is not in the latest crawl.');
     for (const slug of slugs) void runAgent(db, 'improver', s, null, { slug });

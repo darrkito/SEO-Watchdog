@@ -30,6 +30,5 @@ Quien DECIDE y contrata los baños de un evento en la zona metropolitana de Guad
 
 ## Límites duros
 
-- Ventana de medición de canibalización hasta 2026-11-05: no cambiar títulos de portada, VIP, lujo ni baños móviles.
 - Los eventos pasados (crónicas) ya están cubiertos: no escribir otra crónica salvo una guía útil de logística.
 - Publicar en main NO pone el sitio en vivo: el dueño debe pulsar Publish en Lovable.

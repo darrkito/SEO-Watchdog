@@ -193,7 +193,7 @@ test('planner prompts include the pre-write checklist before the response format
   for (const prompt of [planPrompt(plan), slimPlanPrompt(plan), fixerPlanPrompt(fixer)]) {
     const heading = 'ANTES DE ESCRIBIR, comprueba cada punto en tu cabeza (el revisor rechaza el borrador por cualquiera de ellos):';
     assert.ok(prompt.includes(heading));
-    assert.ok(prompt.includes('entre 40 y 60 palabras'));
+    assert.ok(prompt.includes('El largo es el que la respuesta necesite'));
     assert.ok(prompt.indexOf(heading) < prompt.indexOf('CÓMO RESPONDER'));
     for (let n = 1; n <= 6; n++) assert.match(prompt.slice(prompt.indexOf(heading), prompt.indexOf('CÓMO RESPONDER')), new RegExp(`\\n${n}\\. `));
   }

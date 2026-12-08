@@ -100,7 +100,7 @@ test('failed scout supplies the fallback and missing metadata yields empty array
 });
 
 test('approval card renders escaped hybrid analysis and notes only for hybrid payloads', () => {
-  const card = (payload: unknown) => approvalCard({ id: 1, kind: 'fix', title: 'Fix', created_at: null, diff: '', payload_json: JSON.stringify(payload) }).__html;
+  const card = (payload: unknown) => approvalCard(null as any, { id: 1, kind: 'fix', title: 'Fix', created_at: null, diff: '', payload_json: JSON.stringify(payload) }).__html;
   const html = card({ files: ['a.txt'], hybrid: { plans: 1, executions: 1, reviews: 1, rounds: 0, analysis: 'Analysis <script>', reviewNotes: ['Review <b>'] } });
   assert.match(html, /Built in hybrid mode: 1 plan, 1 Codex run\(s\), 1 review\(s\), 0 extra round\(s\)\./);
   assert.match(html, /<p>Analysis &lt;script&gt;<\/p>/);

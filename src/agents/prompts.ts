@@ -35,7 +35,7 @@ const neverWriteSection = (items?: string[]) => items?.length ? [
 
 export const ACCEPTANCE: string[] = [
   "Ninguna raya larga (—) en texto nuevo.",
-  "El primer párrafo bajo cada encabezado (la respuesta directa) tiene entre 40 y 60 palabras: cuéntalas.",
+  "Cada sección contesta lo que promete su encabezado en las primeras frases y luego explica, sin introducciones ni rodeos. El largo es el que la respuesta necesite.",
   "Toda afirmación sobre materiales, medidas, plazos, normas o comparaciones está en meta.claims con fuente (URL abierta o archivo del repo). Si no tiene fuente, quítala o reescríbela sin esa afirmación.",
   "Nada de precios, cifras, ubicaciones o promesas que no estén en los DATOS AUTORIZADOS o en la investigación.",
   "Si el sitio tiene versión en inglés, el bloque EN dice lo mismo que el ES, con las mismas afirmaciones y las mismas fuentes.",
@@ -45,7 +45,7 @@ export const ACCEPTANCE: string[] = [
 ];
 
 const PRE_WRITE_CHECK = `ANTES DE ESCRIBIR, comprueba cada punto en tu cabeza (el revisor rechaza el borrador por cualquiera de ellos):
-El código verifica 2, 6 y las rayas largas ANTES de que Codex escriba; si fallan, la orden vuelve a ti sin ejecutarse.
+El código verifica 6 y las rayas largas ANTES de que Codex escriba; si fallan, la orden vuelve a ti sin ejecutarse.
 ${ACCEPTANCE.map((point, index) => `${index + 1}. ${point}`).join('\n')}`;
 
 const response = (meta: string): string => `CÓMO RESPONDER: solo un objeto JSON, sin texto antes ni después, con esta forma:
@@ -166,7 +166,7 @@ export function reviewPrompt(i: { rules: string; writerRules: string; audience: 
     i.previousProblems?.length ? ['PROBLEMAS YA SEÑALADOS EN RONDAS ANTERIORES (verifica que quedaron resueltos en el DIFF; solo puedes señalar un problema NUEVO si lo introdujo una corrección o es una violación clara de una regla del sitio que se te pasó antes):', ...i.previousProblems.map((problem) => '- ' + problem)].join('\n') : '',
     [`DIFF (con contexto)`, i.diff.slice(0, 60000) + (i.diff.length > 60000 ? '\n[diff cut]' : '')].join('\n'),
     `QUÉ REVISAR
-1. Ya verificó el código, NO lo revises: rayas largas, número de palabras de las respuestas directas, enlaces internos que no existen, frases repetidas, fechas futuras, tipos de TypeScript, archivos generados, los HECHOS VERIFICADOS POR EL CÓDIGO.
+1. Ya verificó el código, NO lo revises: rayas largas, enlaces internos que no existen, frases repetidas, fechas futuras, tipos de TypeScript, archivos generados, los HECHOS VERIFICADOS POR EL CÓDIGO.
 2. Solo ves el diff. Nunca pidas ver ni cambiar archivos que no aparecen en el diff (i18n, sitemap, índices): el cableado lo comprueba el código.
 3. Una afirmación es problema SOLO si no está en DATOS AUTORIZADOS, ni en AFIRMACIONES VERIFICADAS, ni en las reglas del sitio. Si está en alguna, no la señales.
 4. Separa los hallazgos: blocking = rompe una regla dura del sitio, inventa un dato, o deja sintaxis inválida. minor = estilo o mejora opcional. Un hallazgo minor NUNCA rechaza el borrador.

@@ -20,7 +20,7 @@ Dueños y gerentes de negocios en Guadalajara, Jalisco y México que quieren ser
 
 1. Preguntas de decisión en cola larga de dueños de negocio en Guadalajara: cuánto cuesta, cuánto tarda, sitio a medida vs plantilla, SEO local, cómo aparecer en ChatGPT y en AI Overviews.
 2. Guías respaldadas por los casos propios (qué se hizo, qué se midió), con enlace al caso y al servicio.
-3. Visibilidad en IA: respuesta directa de 40 a 60 palabras al inicio de cada H2, tablas y FAQ.
+3. Visibilidad en IA: respuestas directas al inicio de cada sección, tablas para comparar y datos propios (precios, tiempos, proceso) que un asistente pueda citar.
 
 ## Cómo escribir
 

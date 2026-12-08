@@ -28,4 +28,4 @@ Cualquier negocio de Estados Unidos que quiera aparecer en Google, en Google Map
 ## Límites duros
 
 - No reintroducir un nicho de industria, un titular hispano ni el discurso de México/nearshore; no mencionar pagos en cripto; no publicar términos de garantía o Founding distintos a los aprobados arriba.
-- Hoy los agentes solo investigan, miden y recomiendan. **No crean ni editan páginas** de este sitio hasta contar con el generador del socio (`tools/aeo/build.py`): sin él, editar a mano rompe los gemelos markdown, el sitemap, llms.txt y los encabezados.
+- Los agentes solo crean o mejoran artículos del blog, editando las fuentes en `_src/`; el código reconstruye lo demás. Nunca editar a mano el HTML generado, los gemelos markdown, el sitemap ni llms.txt.

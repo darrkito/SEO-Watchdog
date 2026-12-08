@@ -1,5 +1,4 @@
 // Per-site agent config. Replicating the fleet to another site = one more entry here (plus its repo rules).
-import type { AnswerMode } from './accept.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { blockchainsPostEdit, blockchainsValidate, esSlugOf, dizaynContract, dizaynEsSlug, dizaynPostEdit, dizaynValidate, luvoryPostEdit, luvoryValidate, vexonPostEdit, vexonValidate, type PostOpts } from './hooks.ts';
@@ -22,7 +21,7 @@ export type AgentSite = {
   postFiles?: (slug: string) => string[]; // repo-relative files that can hold this post's Spanish/primary text, in search order
   twin?: { file: string; key: string };
   guideFiles?: string[]; // project guide files, read from the owner's checkout and handed to the planner as text
-  answerMode?: AnswerMode;
+  checkLinks?: boolean;
   typeFile?: string; typeNames?: string[];
   factFiles?: string[]; // repo files whose content is the ONLY authorized source for specs, figures, prices and contact data; handed to the planner
   wholeFile?: boolean; // the post is a whole file (Vexon .mdx), not an object inside a big file
@@ -100,12 +99,12 @@ export const dizaynMxPosts = (repo: string) => {
 const header = (o: BriefOpts) => `Tema: "${o.title}" (búsqueda principal: "${o.query}"). Por qué: ${o.why}`;
 /** The brief the owner's improver click uses: fix exactly the measured reasons for the low score. */
 const improveBrief = (o: BriefOpts, modified: string, langs: string) =>
-  `Mejora el post EXISTENTE "${o.merge}" (no cambies su slug, URL ni fecha de publicación; pon ${modified} a ${o.publishAt}). Su puntaje de calidad es bajo por estas razones medidas: ${o.why}. Corrige exactamente eso: amplía con contenido útil y verificable, agrega respuestas directas de 40-60 palabras al inicio de cada H2, FAQ visible con hechos reales, enlaces internos a posts y productos reales, y mejora title/description si están fuera de rango. Conserva lo que ya funciona${langs}.`;
+  `Mejora el post EXISTENTE "${o.merge}" (no cambies su slug, URL ni fecha de publicación; pon ${modified} a ${o.publishAt}). Razones medidas por las que se revisa: ${o.why}. Corrige solo eso. Puedes quitar relleno y repeticiones: quedar más corto está bien. Agrega algo únicamente si ayuda a decidir a quien lee y puedes verificarlo; no agregues secciones ni FAQ para rellenar. Agrega enlaces internos reales si faltan y corrige title/description si están fuera de rango. Conserva lo que ya funciona${langs}.`;
 
 export const AGENT_SITES: Record<string, AgentSite> = {
   'studioyume.mx': {
     typeFile: 'src/content/blog.ts', typeNames: ['BlogSection', 'BlogPost'],
-  answerMode: 'heading-body',
+  checkLinks: true,
   neverWrite: [
     "Consejos, recomendaciones o instrucciones prácticas genéricas (cuántas piezas extra pedir, cómo entregar, cómo pegar, cómo preparar el archivo) que no estén en los DATOS AUTORIZADOS ni en una fuente abierta: se quitan, no se reescriben.",
     "Afirmaciones físicas o de material (se moja, se decolora, se rasga, resolución, trazos finos, pixelado) sin fuente abierta citada en meta.claims.",
@@ -130,7 +129,7 @@ export const AGENT_SITES: Record<string, AgentSite> = {
     contentPaths: ['src/content/blog.ts', 'src/content/blog.en.ts', 'src/content/blog-dulceros.ts', 'src/content/blog-dulceros.en.ts', 'src/lib/i18n.ts'],
     lowRiskPaths: ['src/content/blog.ts', 'src/content/blog.en.ts', 'src/content/blog-dulceros.ts', 'src/content/blog-dulceros.en.ts'],
     postBrief: (o) => o.kind === 'improve' ? improveBrief(o, 'modifiedAt', ' y aplica los cambios en ES y en EN')
-      : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" (secciones/FAQ nuevas, actualiza modifiedAt a ${o.publishAt}), no crees un post nuevo.`
+      : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" (solo la información que falta, sin secciones de relleno, actualiza modifiedAt a ${o.publishAt}), no crees un post nuevo.`
       : `${header(o)}\nCrea un post NUEVO con slug "${o.slug}", publishedAt "${o.publishAt}", en ES (blog.ts) y EN (blog.en.ts) + entrada en BLOG_SLUG_EN. Si el tema es de dulceros, usa los archivos blog-dulceros*.`,
     rules: `Yume rules (hard limits, from the owner):
 - Spanish (Mexico), "tú", clear and concrete.
@@ -142,7 +141,7 @@ export const AGENT_SITES: Record<string, AgentSite> = {
 - ES is canonical (src/content/blog.ts); the EN version goes in src/content/blog.en.ts with its slug added to BLOG_SLUG_EN in src/lib/i18n.ts. Copy the structure of an existing post exactly.
 - Cite in \`sources\` only primary sources you opened. If the topic overlaps an existing post, extend that post instead of creating a competing one.
 - description goes through fitDescription (<=160 chars); set metaTitle when title would exceed ~60 chars. relatedProductSlugs must exist in src/content/products.ts; relatedBlogSlugs must be existing posts of the same language.
-- GEO structure: each H2 section opens with a direct 40-60 word answer; add a visible FAQ (real facts only) and Fuentes when you cite anything.
+- GEO structure: each H2 section answers its heading in the first sentences, then explains; no padding. Add a FAQ only for real questions the body does not already answer. Add Fuentes when you cite anything.
 - Edit only src/content/blog*.ts files and BLOG_SLUG_EN in src/lib/i18n.ts.`,
   },
 };
@@ -150,7 +149,7 @@ export const AGENT_SITES: Record<string, AgentSite> = {
 // Luvory deploys from Lovable: a push to main is NOT enough to go live (2026-10-02: production stayed on the old build two days after a push, until the
 // owner pressed Publish). So the live check waits long, and the alert says what the owner has to do.
 AGENT_SITES['luvory.com.mx'] = {
-  answerMode: 'markdown',
+  checkLinks: true,
   neverWrite: [
     "Medidas, capacidades, cifras técnicas o listas de especificaciones de remolques o baños escritas a mano: solo las que estén literalmente en los archivos de datos del repo; si no, se quitan.",
     "Crear un post completo nuevo (y sus entradas en sitemap o blog-index) cuando la tarea es mejorar o corregir uno existente: el alcance de la orden es el post indicado.",
@@ -176,7 +175,7 @@ AGENT_SITES['luvory.com.mx'] = {
   liveTimeoutMin: 720,
   postEdit: luvoryPostEdit, validate: luvoryValidate,
   postBrief: (o) => o.kind === 'improve' ? improveBrief(o, 'dateModified', ', y aplica los cambios en ES y en su bloque `en`; actualiza también el <lastmod> de sus dos entradas en public/sitemap.xml')
-    : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" en src/data/blog-posts.ts (secciones/FAQ nuevas en ES y en su bloque \`en\`), pon dateModified a ${o.publishAt} y actualiza el <lastmod> de sus dos entradas en public/sitemap.xml. No crees un post nuevo.`
+    : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" en src/data/blog-posts.ts (solo la información que falta, sin secciones de relleno en ES y en su bloque \`en\`), pon dateModified a ${o.publishAt} y actualiza el <lastmod> de sus dos entradas en public/sitemap.xml. No crees un post nuevo.`
     : `${header(o)}\nCrea un post NUEVO con slug "${o.slug}". Haz TODOS estos cambios:
 1) src/data/blog-posts.ts: agrega al FINAL del arreglo blogPosts un objeto con la forma del último post (slug, title, metaTitle solo si title pasa de 60 caracteres, excerpt, date "${o.publishAt}", dateModified "${o.publishAt}", category de las existentes, image "", content en markdown) y su bloque \`en\` completo (title, excerpt, category, content: la traducción íntegra al inglés, no un resumen).
 2) src/lib/i18n.ts: agrega "/blog/${o.slug}": "/blog/<slug-en-inglés-en-kebab-case>" a EN_SLUG_MAP.
@@ -190,10 +189,10 @@ AGENT_SITES['luvory.com.mx'] = {
 - No toques src/routes, src/components, estilos, google-reviews.ts, business.ts ni pricing.ts.`,
   writerRules: `Reglas del redactor:
 - Los posts viven en src/data/blog-posts.ts. ES es el canónico y el bloque \`en\` lleva la traducción completa con su propio slug en EN_SLUG_MAP de src/lib/i18n.ts. Copia la estructura de un post existente (si tiene faqJsonLd, copia cómo lo arma).
-- excerpt de 110 a 156 caracteres. Markdown con ## para los H2: cada H2 abre con una respuesta directa de 40 a 60 palabras. Agrega preguntas frecuentes con hechos reales y, si citas algo, una sección "Fuentes" con enlaces a páginas que abriste.
+- excerpt de 110 a 156 caracteres. Markdown con ## para los H2: cada H2 contesta su encabezado en las primeras frases y luego explica, sin relleno. Preguntas frecuentes solo si son preguntas reales que el texto no contesta ya y, si citas algo, una sección "Fuentes" con enlaces a páginas que abriste.
 - Los enlaces internos del contenido usan rutas canónicas en español (/blog/..., /banos-moviles-para-eventos, /remolques); NUNCA escribas hrefs que empiecen con /en/ (langPath los traduce).
 - Cierra con el enlace de cotización por WhatsApp copiado de un post existente y 2 o 3 enlaces a las páginas que venden (/remolques, /banos-moviles-para-eventos, /calculadora-banos-portatiles o la que corresponda).
-- Si el tema se parece a un post existente, amplíalo en lugar de crear uno que compita. No cambies títulos de portada, VIP, lujo ni móviles (ventana de canibalización hasta 2026-11-05).
+- Si el tema se parece a un post existente, amplíalo en lugar de crear uno que compita.
 - Solo edita src/data/blog-posts.ts, src/lib/i18n.ts (EN_SLUG_MAP) y public/sitemap.xml. src/data/blog-index.json se regenera solo.`,
 };
 
@@ -219,7 +218,7 @@ AGENT_SITES['vexonmexico.com.mx'] = {
   lowRiskPaths: ['src/content/blog/*', 'public/og/blog-*'],
   postEdit: vexonPostEdit, validate: vexonValidate,
   postBrief: (o) => o.kind === 'improve' ? improveBrief(o, 'updated', ' (los cambios son solo en español)')
-    : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" en src/content/blog/${o.merge}.mdx (secciones/FAQ nuevas), pon updated a ${o.publishAt}, no crees un post nuevo.`
+    : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" en src/content/blog/${o.merge}.mdx (solo la información que falta, sin secciones de relleno), pon updated a ${o.publishAt}, no crees un post nuevo.`
     : `${header(o)}\nCrea un post NUEVO en src/content/blog/${o.slug}.mdx con date ${o.publishAt}.`,
   rules: `Reglas de Vexon (límites duros del dueño):
 - Español de México, trato de "tú", claro y concreto, para residentes de obra, compras de constructoras y negocios en remodelación. Es renta de oficinas móviles (línea VX) en Guadalajara, Zapopan y la ZMG.
@@ -228,8 +227,8 @@ AGENT_SITES['vexonmexico.com.mx'] = {
 - No inventes precios, plazo mínimo de renta, tiempos de entrega, cobertura, qué incluye el traslado, la instalación o el mantenimiento, ni normas o permisos: esos puntos están "POR CONFIRMAR" con el dueño (src/data/faqs.ts). Si hace falta mencionarlos, di que se confirman en la cotización por WhatsApp. Para normatividad cita solo fuentes primarias que abriste.
 - No toques src/pages, src/components, src/data, src/lib, vercel.json ni astro.config.mjs.`,
   writerRules: `Reglas del redactor:
-- Cada post es src/content/blog/<slug>.mdx con el frontmatter de los demás: title entre 25 y 62 caracteres (entre comillas simples), description entre 80 y 156, date AAAA-MM-DD, category exactamente una de Guías, Obra, Remodelación, Normatividad, Casos; model con un slug que exista en src/data/modelos.ts (p. ej. 'vx-6m'); persona opcional (residente, compras, remodelacion, planta); faqs con 3 o más q/a reales.
-- Después del frontmatter va \`import CtaInline from '../../components/CtaInline.astro';\` y el cuerpo con ## para los H2; usa <CtaInline /> una vez a mitad del texto. Cada H2 abre con una respuesta directa de 40 a 60 palabras. Enlaza al menos 3 veces: al modelo relevante (/oficinas-moviles/<modelo>), a /soluciones/<persona> y a otro post existente.
+- Cada post es src/content/blog/<slug>.mdx con el frontmatter de los demás: title entre 25 y 62 caracteres (entre comillas simples), description entre 80 y 156, date AAAA-MM-DD, category exactamente una de Guías, Obra, Remodelación, Normatividad, Casos; model con un slug que exista en src/data/modelos.ts (p. ej. 'vx-6m'); persona opcional (residente, compras, remodelacion, planta); faqs (opcional) solo con preguntas reales que el texto no conteste ya.
+- Después del frontmatter va \`import CtaInline from '../../components/CtaInline.astro';\` y el cuerpo con ## para los H2; usa <CtaInline /> una vez a mitad del texto. Cada H2 contesta su encabezado en las primeras frases, sin relleno. Enlaza al menos 3 veces: al modelo relevante (/oficinas-moviles/<modelo>), a /soluciones/<persona> y a otro post existente.
 - Al ampliar un post existente pon updated con la fecha de hoy y no cambies su slug ni su date.
 - Solo español (no hay versión en inglés). Solo edita archivos dentro de src/content/blog/; la imagen social se genera sola.`,
 };
@@ -263,9 +262,9 @@ AGENT_SITES['dizaynseo.com'] = {
   lintPaths: ['_src/posts_es.py', '_src/posts_agent.py', '_src/posts.py', '_src/posts_funnel.py'],
   postEdit: dizaynPostEdit, validate: dizaynValidate,
   postContract: dizaynContract,
-  postBrief: (o) => o.kind === 'improve' ? `Mejora el post EXISTENTE "${o.merge}" (no cambies su slug ni su URL; la fecha de actualización del sitio es global). Su puntaje de calidad es bajo por estas razones medidas: ${o.why}. Corrige exactamente eso, en inglés: amplía con contenido útil y verificable, agrega respuestas directas de 40 a 75 palabras al inicio de cada H2, enlaces internos reales y mejora title/desc si están fuera de rango. El post vive en _src/posts.py o _src/posts_funnel.py (busca su slug): edita solo su title, desc, lede y body. Conserva lo que ya funciona.
+  postBrief: (o) => o.kind === 'improve' ? `Mejora el post EXISTENTE "${o.merge}" (no cambies su slug ni su URL; la fecha de actualización del sitio es global). Razones medidas por las que se revisa: ${o.why}. Corrige solo eso, en inglés: puedes quitar relleno y repeticiones (quedar más corto está bien); agrega algo solo si ayuda a decidir y puedes verificarlo; enlaces internos reales si faltan y title/desc si están fuera de rango. El post vive en _src/posts.py o _src/posts_funnel.py (busca su slug): edita solo su title, desc, lede y body. Conserva lo que ya funciona.
 ${ES_TWIN_IMPROVE}`
-    : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" (busca su slug en _src/posts.py o _src/posts_funnel.py): secciones nuevas con su respuesta directa, sin crear un post nuevo. Escribe en inglés.
+    : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" (busca su slug en _src/posts.py o _src/posts_funnel.py): solo la información que falta, sin secciones de relleno, sin crear un post nuevo. Escribe en inglés.
 ${ES_TWIN_IMPROVE}`
     : `${header(o)}\nCrea un post NUEVO en inglés: agrega UN dict al final de POSTS en _src/posts_agent.py con slug "${o.slug}", stage (unaware|problem|solution|product), cat (una categoría que ya use otro post), title de 25 a 62 caracteres con la palabra clave al inicio, h1, desc de 80 a 156 caracteres, lede (2 frases), mins (entero: minutos de lectura) y body en HTML. Las fuentes van como L("Nombre (fecha)", "https://...") en S, las tablas como T([...], [[...]]) en TABLES, y en el body se usan como %(clave)s. Copia la forma de un post existente de _src/posts_funnel.py. No edites nada más: la página, el gemelo markdown, el sitemap, llms.txt y demás archivos generados los reconstruye prep.py solo.
 ${ES_TWIN}`,
@@ -278,7 +277,7 @@ ${ES_TWIN}`,
 - Cifras de terceros solo con una fuente primaria que abriste, citada con L(...) y enlazada. Si no puedes verificarlo, déjalo fuera.
 - No toques config.py, lib.py, build.py, p_*.py ni ningún archivo generado (blog/, md/, sitemap.xml, llms*.txt, vercel.json, api/): prep.py los reconstruye.`,
   writerRules: `Reglas del redactor:
-- Cada H2 es <h2 id="clave-corta"> y abre con una respuesta directa de 40 a 75 palabras; las comparaciones van en tablas T(...); cada dato con cifra lleva su fuente.
+- Cada H2 es <h2 id="clave-corta"> y contesta su encabezado en las primeras frases, sin relleno; las comparaciones van en tablas T(...); cada dato con cifra lleva su fuente.
 - Al menos 3 enlaces internos con ancla descriptiva (1 a 5 palabras) en el body: uno a /services/seo, /services/ai-search o /pricing, otro a /ai-visibility-checker y otro a un post existente (/blog/<slug>). Termina con <div class="callout"><p>...</p></div> que lleve al lector al paso siguiente.
 - El tema ya fue validado como pregunta real de un dueño de negocio: respóndela completa y concreta, sin relleno ni promesas de posición.
 - Si el tema se parece a un post existente, amplíalo en lugar de crear uno que compita.
@@ -292,7 +291,7 @@ ${ES_TWIN}`,
 // Dizayn MX (dizayn-web, Next.js on Vercel): a push to main deploys by itself. Posts live in content/blog.ts (ES + EN in one object); the EN URL slug is in EN_SLUG_MAP (lib/routes.ts).
 // Sitemap, llms.txt and llms-full.txt are built from the content at request time, so nothing derived needs regenerating.
 AGENT_SITES['dizayn.com.mx'] = {
-  answerMode: 'heading-body',
+  checkLinks: true,
   neverWrite: [
     "Resultados, cifras o clientes que no estén en content/cases.ts o en una fuente primaria que abriste: se quitan, no se reescriben.",
     "Precios escritos a mano: solo los de content/mx-pricing.ts.",
@@ -314,7 +313,7 @@ AGENT_SITES['dizayn.com.mx'] = {
   contentPaths: ['content/blog.ts', 'lib/routes.ts'],
   lowRiskPaths: [],
   postBrief: (o) => o.kind === 'improve' ? improveBrief(o, 'dateModified', ' y aplica los cambios en ES y en EN')
-    : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" en content/blog.ts (secciones/FAQ nuevas en es y en), pon dateModified a ${o.publishAt}. No crees un post nuevo.`
+    : o.kind === 'merge' ? `${header(o)}\nEste tema se FUSIONA: amplía el post existente "${o.merge}" en content/blog.ts (solo la información que falta, sin secciones de relleno en es y en), pon dateModified a ${o.publishAt}. No crees un post nuevo.`
     : `${header(o)}\nCrea un post NUEVO con slug "${o.slug}". Haz TODOS estos cambios:
 1) content/blog.ts: agrega al FINAL del arreglo blogPosts un objeto con la forma del último post (slug, date "${o.publishAt}", dateModified "${o.publishAt}", es y en completos: title, excerpt, category de las existentes, content, metaTitle, metaDescription y faq).
 2) lib/routes.ts: agrega "/blog/${o.slug}": "/blog/<slug-en-inglés-en-kebab-case>" a EN_SLUG_MAP.
@@ -329,7 +328,7 @@ El sitemap y llms.txt se arman solos desde el contenido.`,
 - No toques app/, components/, estilos, content/services.ts, content/cases.ts, content/us-*.ts ni nada de /usa.`,
   writerRules: `Reglas del redactor:
 - Los posts viven en content/blog.ts. ES es el canónico y el bloque \`en\` lleva la traducción completa; el slug en inglés va en EN_SLUG_MAP de lib/routes.ts. Copia la estructura de un post existente.
-- Cada H2 del content abre con una respuesta directa de 40 a 60 palabras. Agrega una faq con hechos reales y, si citas algo, enlaces a fuentes que abriste.
+- Cada H2 del content contesta su encabezado en las primeras frases, sin relleno. La faq solo con preguntas reales que el texto no contesta ya (si no hay, deja []); si citas algo, enlaces a fuentes que abriste.
 - Enlaces internos con rutas canónicas en español (/servicios/seo, /portafolio/lemus-weddings, /blog/...); nunca hrefs que empiecen con /en/.
 - Si el tema se parece a un post existente, amplíalo en lugar de crear uno que compita.
 - Solo edita content/blog.ts y EN_SLUG_MAP en lib/routes.ts.`,
@@ -339,7 +338,7 @@ AGENT_SITES['blockchains.click'] = {
   short: 'blockchains', label: 'Blockchains.Click (blockchains.click)', capabilities: ['crawl', 'collect', 'analyst', 'researcher', 'writer', 'fixer', 'improver'], lang: 'en', segments: false,
   listPosts: blockchainsPosts,
   postFiles: slug => { const es = esSlugOf(AGENT_SITES['blockchains.click'].worktree, slug); return [`content/blog/${slug}.mdx`, ...(es ? [`content/blog-es/${es}.mdx`] : [])]; },
-  wholeFile: true, answerMode: 'markdown', guideFiles: [], factFiles: ['lib/fees.ts', 'lib/content/swapPairs.ts'],
+  wholeFile: true, checkLinks: true, guideFiles: [], factFiles: ['lib/fees.ts', 'lib/content/swapPairs.ts'],
   repo: '/home/darrkito/SwapperBetweenChains', worktree: '/home/darrkito/blockchains-agent-wt', remote: 'origin', liveBase: 'https://blockchains.click', indexnowKey: 'public/51ca5274bb9f9421ef6de205192a233b.txt',
   blogUrl: slug => { const es = esSlugOf(AGENT_SITES['blockchains.click'].worktree, slug); return [...(es ? [`https://blockchains.click/es/blog/${es}`] : []), `https://blockchains.click/blog/${slug}`]; },
   typecheck: ['node_modules/.bin/tsc', '--noEmit', '-p', '.'],
@@ -354,6 +353,6 @@ AGENT_SITES['blockchains.click'] = {
   },
   neverWrite: ['Invented features, chains, fees, volumes, user numbers, audits or partnerships.', 'Price predictions, returns or investment advice.', 'JSX attributes with array/object expressions like data={[...]}: the renderer silently drops them. Use a single-quoted JSON string like existing posts.'],
   rules: `Write clear plain English for a crypto user. NEVER use em-dashes in new copy. State only features that exist in this repo; fees only from lib/fees.ts. Third-party facts require a primary source actually opened and listed in a "## Sources" section. No investment advice. Do not touch app/, lib/ (except blogEsMap.ts), public/, supabase/, middleware.ts, vercel.json, .github/, or env files.`,
-  writerRules: `Every new post ships EN + ES twins: faithful es-419 translation, same sections and links, with a real translated kebab-case ASCII slug. Title 25-62 characters or add metaTitle <=50; description 80-156 characters; faq with 3+ real Q/A. Each ## opens with a 40-60 word direct answer. Include at least 3 internal links, one to a selling page, and <Callout href="/..." cta="..."> as existing posts do. If the topic overlaps an existing post, extend it.`,
-  postBrief: o => `Topic: "${o.title}"; query: "${o.query}"; why: ${o.why}.\n` + (o.kind === 'improve' ? `Improve existing post "${o.merge}", keeping its slug and date, set updatedDate to ${o.publishAt}, and fix exactly the stated reasons. Apply the same change to its ES twin if it has one.` : o.kind === 'merge' ? `Extend existing post "${o.merge}" and its ES twin, set updatedDate to ${o.publishAt}, and create no new post.` : `Create content/blog/${o.slug}.mdx with date ${o.publishAt}, content/blog-es/<es-slug>.mdx, and add   "<es-slug>": "${o.slug}", to ES_TO_EN_BLOG_SLUG. llms.txt is updated by code.`),
+  writerRules: `Every new post ships EN + ES twins: faithful es-419 translation, same sections and links, with a real translated kebab-case ASCII slug. Title 25-62 characters or add metaTitle <=50; description 80-156 characters; faq only for real questions the body does not already answer. Each ## answers its heading in the first sentences, no padding. Include at least 3 internal links, one to a selling page, and <Callout href="/..." cta="..."> as existing posts do. If the topic overlaps an existing post, extend it.`,
+  postBrief: o => `Topic: "${o.title}"; query: "${o.query}"; why: ${o.why}.\n` + (o.kind === 'improve' ? `Improve existing post "${o.merge}", keeping its slug and date, set updatedDate to ${o.publishAt}, and fix exactly the stated reasons. Apply the same change to its ES twin if it has one.` : o.kind === 'merge' ? `Extend existing post "${o.merge}" and its ES twin, add only the information that is missing, set updatedDate to ${o.publishAt}, and create no new post.` : `Create content/blog/${o.slug}.mdx with date ${o.publishAt}, content/blog-es/<es-slug>.mdx, and add   "<es-slug>": "${o.slug}", to ES_TO_EN_BLOG_SLUG. llms.txt is updated by code.`),
 };

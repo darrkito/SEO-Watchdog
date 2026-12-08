@@ -167,7 +167,7 @@ test('lintDetails reports added copy with locations, context, and a limit', () =
 
 
 test('structuralOnly identifies structural improvement reasons', () => {
-  const reasons = ['sin FAQ visible', 'title de 80 caracteres (ideal 30 a 65)'];
+  const reasons = ['sin schema BlogPosting', 'title de 80 caracteres (ideal 30 a 65)'];
   assert.equal(structuralOnly(reasons), true);
   assert.equal(structuralOnly([...reasons, 'solo 420 palabras (meta: 1000 o más)']), false);
   assert.equal(structuralOnly([]), false);

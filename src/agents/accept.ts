@@ -1,33 +1,5 @@
-export type AnswerMode = 'markdown' | 'heading-body';
-
 export function wordCount(s: string): number {
   return s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#>]/g, '').split(/\s+/u).filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
-}
-
-export function checkAnswerBlocks(text: string, mode: AnswerMode): string[] {
-  const blocks: { heading: string; body: string }[] = [];
-  if (mode === 'markdown') {
-    const lines = text.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const match = lines[i].match(/^## (.+?)\s*$/);
-      if (!match || /^(?:FAQ|Preguntas frecuentes|Frequently asked questions)$/i.test(match[1].trim())) continue;
-      let j = i + 1;
-      while (j < lines.length && (!lines[j].trim() || /^\s*#{1,6}\s/.test(lines[j]))) {
-        if (/^## /.test(lines[j])) break;
-        j++;
-      }
-      const paragraph: string[] = [];
-      while (j < lines.length && lines[j].trim() && !/^\s*#{1,6}\s/.test(lines[j]) && !(paragraph.length && /^\s*(?:[-*+]|\d+[.)])\s|^\s*\|/.test(lines[j]))) paragraph.push(lines[j++]); // a list/table right under the intro line is not part of the answer paragraph
-      blocks.push({ heading: match[1], body: paragraph.join(' ') });
-    }
-  } else {
-    const pattern = /\bheading\s*:\s*(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1\s*,\s*body\s*:\s*\[\s*(["'`])((?:\\[\s\S]|(?!\3)[^\\])*)\3/g;
-    for (const m of text.matchAll(pattern)) blocks.push({ heading: m[2].replace(/\\(["'`\\])/g, '$1'), body: m[4].replace(/\\(["'`\\])/g, '$1') });
-  }
-  return blocks.flatMap(({ heading, body }) => {
-    const n = wordCount(body);
-    return n < 40 || n > 60 ? [`H2 "${heading}" opens with ${n} words; the direct answer must be 40 to 60 words. Rewrite ONLY that first paragraph.`] : [];
-  });
 }
 
 export function checkDuplicateSentences(text: string): string[] {

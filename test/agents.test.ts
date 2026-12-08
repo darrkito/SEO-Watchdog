@@ -121,12 +121,14 @@ test('worktree + publish plumbing on a throwaway repo: draft stays off main unti
   assert.equal(g(wt2, 'status', '--porcelain'), '', 'rebase aborted, worktree clean');
 });
 
-test('blog score: thin post with no FAQ scores low with plain reasons; a complete post scores high', async () => {
+test('blog score uses measured structure and visibility, not length or FAQ', async () => {
   const { scorePost } = await import('../src/agents/blogscore.ts');
   const link = (n: number) => Array.from({ length: n }, (_, i) => `https://x.mx/blog/p${i}`);
   const thin = scorePost({ title: 'Corto', meta_description: 'x', h1: ['a'], word_count: 380, faq_questions: [], jsonld_types: ['BlogPosting'], links: link(2) }, { impressions: 0, clicks: 0, position: 0 }, 'x.mx');
   assert.ok(thin.score < 35, String(thin.score));
-  assert.ok(thin.reasons.some((r) => /380 palabras/.test(r)) && thin.reasons.includes('sin FAQ visible') && thin.reasons.includes('sin clics en 90 días'));
+  assert.ok(thin.reasons.includes('sin clics en 90 días'));
+  assert.ok(!thin.reasons.some((r) => /palabras|FAQ/.test(r)));
+  assert.equal(thin.score, 18);
   const good = scorePost({ title: 'Un título de longitud adecuada para buscadores', meta_description: 'd'.repeat(140), h1: ['a'], word_count: 1600, faq_questions: ['q'], jsonld_types: ['BlogPosting'], links: link(10) }, { impressions: 80, clicks: 4, position: 6 }, 'x.mx');
   assert.equal(good.score, 100); assert.deepEqual(good.reasons, []);
   assert.equal(scorePost({ title: 'Un título de longitud adecuada para buscadores', meta_description: 'd'.repeat(140), h1: ['a'], word_count: 1600, faq_questions: ['q'], jsonld_types: ['BlogPosting'], links: link(10) }, null, 'x.mx').score, 100, 'without Search Console the structure score is scaled to 100');
@@ -365,4 +367,20 @@ test('executor mode defaults to hybrid and supports explicit Claude', () => {
     if (previous === undefined) delete process.env.AGENT_EXECUTOR;
     else process.env.AGENT_EXECUTOR = previous;
   }
+});
+
+test('measuring finds latest eligible post changes and excludes an approval', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { measuring } = await import('../src/agents/agents.ts');
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE approvals (id INTEGER, site_id INTEGER, kind TEXT, status TEXT, payload_json TEXT, decided_at TEXT, created_at TEXT)");
+  const add = db.prepare("INSERT INTO approvals VALUES (?, 1, 'post', ?, ?, datetime('now', ?), datetime('now', ?))");
+  add.run(1, 'published', '{"slug":"a"}', '-10 days', '-10 days');
+  add.run(2, 'approved', '{"slug":"a"}', '-2 days', '-2 days');
+  add.run(3, 'published', '{"slug":"old"}', '-43 days', '-43 days');
+  add.run(4, 'rejected', '{"slug":"rejected"}', '-1 days', '-1 days');
+  const date = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+  assert.deepEqual([...measuring(db, 1)], [['a', { changed: date(-2), until: date(40) }]]);
+  assert.deepEqual([...measuring(db, 1, 2)], [['a', { changed: date(-10), until: date(32) }]]);
+  db.close();
 });

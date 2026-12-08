@@ -13,11 +13,12 @@ import { alertText, sendAlert } from '../alert.ts';
 import { battle } from '../gaps.ts';
 import { collect } from './collect.ts';
 import { blogScores } from './blogscore.ts';
+import { fetchRankingUpdates } from './googleupdates.ts';
 import { audienceBrief, customerQuestions, seoPlaybook, segmentOf, TARGET } from './audience.ts';
 import { runClaude, runCodex, extractJson, type ClaudeResult, type CodexResult } from './runner.ts';
 import { AGENT_SITES, pathAllowed, type AgentSite } from './sites.ts';
 import type { PostOpts } from './hooks.ts';
-import { checkAnswerBlocks, checkDuplicateSentences, checkInternalLinks, nonProblem } from './accept.ts';
+import { checkDuplicateSentences, checkInternalLinks, nonProblem } from './accept.ts';
 import { runHybrid, HybridLimit, type HybridDeps, type Review } from './hybrid.ts';
 import { researchPrompt, planPrompt, slimPlanPrompt, reviewPrompt, scoutPrompt, fixerPlanPrompt, linksSection, type PlanInput } from './prompts.ts';
 import { locatePost, currentOf, exampleOf } from './locate.ts';
@@ -247,9 +248,8 @@ export function linkExists(cfg: AgentSite, links: string[]): (href: string) => b
 export function lintPlanText(text: string, cfg: AgentSite, exists?: (href: string) => boolean): string[] {
   const dashDiff = 'diff --git a/plan b/plan\n' + text.split('\n').map((line) => '+' + line).join('\n');
   return [
-    ...(cfg.answerMode ? checkAnswerBlocks(text, cfg.answerMode) : []),
     ...checkDuplicateSentences(text),
-    ...(cfg.answerMode ? checkInternalLinks(text, exists ?? repoHasPath(cfg)) : []),
+    ...(cfg.checkLinks ? checkInternalLinks(text, exists ?? repoHasPath(cfg)) : []),
     ...lintDetails(dashDiff).filter((problem) => problem.includes('em-dash')),
   ];
 }
@@ -261,7 +261,7 @@ export function lintAcceptance(diff: string, cfg: AgentSite, exists?: (href: str
     const file = chunk.match(/^a\/(\S+) /)?.[1];
     if (file && pathAllowed(cfg.derivedPaths ?? [], file)) return [];
     const text = addedBlocks(chunk).join('\n');
-    return [...(cfg.answerMode ? checkAnswerBlocks(text, cfg.answerMode) : []), ...checkDuplicateSentences(text), ...(cfg.answerMode ? checkInternalLinks(text, exists ?? repoHasPath(cfg)) : [])];
+    return [...checkDuplicateSentences(text), ...(cfg.checkLinks ? checkInternalLinks(text, exists ?? repoHasPath(cfg)) : [])];
   });
 }
 
@@ -335,6 +335,7 @@ export function dropAlert(s: ReturnType<typeof weeklySummary>): string | null {
 export const analystAgent: AgentFn = async (c) => {
   const s = weeklySummary(c.db, c.site.id, !!c.cfg?.segments);
   if (!s.totals.now.i && !s.totals.before.i) return 'no Search Console data yet; run collect first';
+  const googleUpdates = await fetchRankingUpdates();
   const alert = dropAlert(s);
   if (alert) await sendAlert(`${new URL(c.site.url).hostname}: ${alert}`);
   const text = await ask(c, {
@@ -342,11 +343,11 @@ export const analystAgent: AgentFn = async (c) => {
     prompt: `Eres el analista SEO de ${c.site.url}. Abajo hay datos reales y ya calculados (Search Console y Bing, semana contra semana). Escribe en español un informe breve (máx 220 palabras) para el dueño:
 1) Qué funciona, 2) Qué no funciona o cae, 3) Hasta 4 acciones concretas, cada una con el agente que debe hacerla (fixer = corrige en el sitio, researcher = busca temas, writer = escribe posts, owner = solo el dueño).
 Usa solo estos números; si algo no se puede concluir con tan pocos datos, dilo. No inventes volúmenes ni causas.
-Si effectOfOurPosts muestra que un post que nosotros publicamos o mejoramos bajó mucho en impresiones por día (más de 40%) después del cambio, dilo: la regla del libro es esperar unas semanas, y si sigue bajando revertir a la versión anterior y reintentar con cambios pequeños (acción para el fixer o el dueño). Si subió, menciónalo como lo que funciona.
+Si effectOfOurPosts muestra que un post nuestro bajó mucho en impresiones por día (más de 40%), dilo, pero no recomiendes revertir con menos de 6 semanas desde el cambio. Si googleUpdates trae alguna actualización (anunciada, en curso o terminada hace menos de 7 días), dilo con su nombre, aclara que no se puede separar su efecto del nuestro y no recomiendes revertir nada. Si googleUpdates es null, di que no se pudo comprobar. Si un post subió, menciónalo como lo que funciona.
 ${c.cfg?.segments ? 'Incluye una línea sobre audienceSegments: qué parte de las impresiones viene de eventos/bodas (cliente ideal) frente a etiquetas/volumen, según el brief.' : ''}
 ${audience(c)}
 
-${JSON.stringify(s)}`,
+${JSON.stringify({ ...s, googleUpdates })}`,
   });
   return (alert ? `${alert}\n\n` : '') + text;
 };
@@ -421,12 +422,19 @@ function approvalFor(c: Ctx, kind: string, title: string, payload: object, diff:
   return Number(c.db.prepare('INSERT INTO approvals (site_id, agent, kind, title, payload_json, diff) VALUES (?, ?, ?, ?, ?, ?)').run(c.site.id, kind === 'post' ? 'writer' : 'fixer', kind, title, JSON.stringify(payload), diff).lastInsertRowid);
 }
 
-/** From the Get Found playbook: compare against the #1 result before writing, and place the keyword where it counts. Operational, so the writer cannot skip it. */
-export const MINI_AUDIT = `Antes de escribir haz la mini auditoría del playbook: busca en la web la consulta principal, abre los 3 primeros resultados y anota sus palabras, sus H2 y cuántas veces usan la palabra clave. Tu texto cubre lo mismo con tus propias palabras (no copies encabezados idénticos) y supera ligeramente al #1 en profundidad útil, no en relleno. La palabra clave principal va en title (<=60 caracteres), meta description (80 a 156), URL, H1 y al menos un H2. Mínimo 3 enlaces internos, al menos uno a la página que vende (producto o servicio) con ancla descriptiva de 1 a 5 palabras. Cada H2 abre con una respuesta directa de 40 a 60 palabras. Si algo no lo puedes verificar, déjalo fuera.`;
+export function measuring(db: DatabaseSync, siteId: number, exceptApprovalId?: number): Map<string, { changed: string; until: string }> {
+  const rows = db.prepare("SELECT json_extract(payload_json, '$.slug') slug, COALESCE(decided_at, created_at) changed FROM approvals WHERE site_id = ? AND kind = 'post' AND status IN ('published', 'approved') AND id != ? AND datetime(COALESCE(decided_at, created_at)) >= datetime('now', '-42 days') ORDER BY datetime(COALESCE(decided_at, created_at)) DESC").all(siteId, exceptApprovalId ?? -1) as { slug: string | null; changed: string }[];
+  const out = new Map<string, { changed: string; until: string }>();
+  for (const r of rows) if (r.slug && !out.has(r.slug)) { const date = new Date(r.changed.replace(' ', 'T') + (r.changed.includes('T') ? '' : 'Z')); out.set(r.slug, { changed: date.toISOString().slice(0, 10), until: new Date(date.getTime() + 42 * 86_400_000).toISOString().slice(0, 10) }); }
+  return out;
+}
+
+/** Research search intent and focus on useful, verifiable information before writing. */
+export const MINI_AUDIT = `Antes de escribir: busca en la web la consulta principal y abre los 3 primeros resultados para entender qué necesita saber quien busca y qué les falta. No imites su longitud, sus encabezados ni cuántas veces repiten la palabra clave: no hay largo ideal. Escribe solo lo que ayuda a decidir, empieza por lo que solo este negocio puede decir (datos del repo: precios, tiempos, proceso, límites) y quita relleno y repeticiones. La consulta principal va de forma natural en title (<=60 caracteres), meta description (80 a 156), URL y H1. Mínimo 3 enlaces internos, al menos uno a la página que vende (producto o servicio) con ancla descriptiva de 1 a 5 palabras. Cada sección responde primero y explica después. FAQ solo si hay preguntas reales que el texto no contesta ya. Si algo no lo puedes verificar, déjalo fuera.`;
 
 type Draftable = { id: number | null; title: string; slug: string; query: string; why: string; action: string; improve?: boolean; reasons?: string[] };
 
-export const structuralOnly = (reasons: string[]): boolean => reasons.length > 0 && reasons.every((r) => /^(sin FAQ visible|sin schema BlogPosting|title de |meta description de |\d+ H1 |solo \d+ enlaces internos|casi sin impresiones|posición media|sin clics)/.test(r));
+export const structuralOnly = (reasons: string[]): boolean => reasons.length > 0 && reasons.every((r) => /^(sin schema BlogPosting|title de |meta description de |\d+ H1 |solo \d+ enlaces internos|casi sin impresiones|posición media|sin clics)/.test(r));
 export const NO_RESEARCH = 'No se hizo investigación externa: esta mejora es estructural. No agregues afirmaciones factuales nuevas (cifras, normas, comparaciones); usa solo el TEXTO ACTUAL DEL POST y los DATOS AUTORIZADOS DEL REPO.';
 
 export const writerAgent: AgentFn = async (c) => {
@@ -451,6 +459,7 @@ export const improverAgent: AgentFn = async (c) => {
   if (c.db.prepare("SELECT 1 FROM approvals WHERE site_id = ? AND kind = 'post' AND status IN ('pending', 'approved') AND json_extract(payload_json, '$.slug') = ?").get(c.site.id, slug)) return `skipped: ${slug} already has a draft waiting or being published`;
   const row = blogScores(c.db, c.site).find((r) => r.slug === slug);
   if (!row) throw new Error(`no crawled blog post with slug ${slug}`);
+  if (!row.reasons.length) return `skipped: ${slug} has nothing measured to fix`;
   return draftTopic(c, { id: null, title: row.title || slug, slug, query: row.topQuery ?? '', action: `merge:${slug}`, improve: true, reasons: row.reasons,
     why: `${row.reasons.join('; ')}${row.impressions ? `. Search Console 90d: ${row.impressions} impresiones, ${row.clicks} clics, posición media ${row.position}` : '. Sin datos de búsqueda aún'}` }, mxNow().date);
 };
