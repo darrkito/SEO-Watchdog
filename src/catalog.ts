@@ -5,6 +5,10 @@ export type Area = 'Indexing' | 'Site health' | 'Languages' | 'Structured data' 
 export type RuleInfo = { title: string; why: string; fix: string; area: Area };
 
 export const RULES: Record<string, RuleInfo> = {
+  'links.orphan': { area: 'Content', title: 'Pages with no internal links', why: 'No other crawled page links to these sitemap pages, making them harder to discover.', fix: 'Link to each page from relevant pages on your site.' },
+  'links.few_contextual': { area: 'Content', title: 'Pages with few links in content', why: 'Fewer than two other pages link to these pages from their main content.', fix: 'Add relevant links within the content of other pages.' },
+  'snippet.blocked': { area: 'Indexing', title: 'Pages blocking snippets', why: 'These pages ask search engines not to show text snippets, which can limit their use in search and AI answers.', fix: 'Remove the snippet restriction if excerpts should be allowed.' },
+  'robots.blocks_ai_search': { area: 'Indexing', title: 'AI search bots blocked', why: 'robots.txt blocks one or more AI search or user-requested bots from the site root.', fix: 'Review the named bots and allow the ones you want to access the site.' },
   'fetch.timeout': { area: 'Site health', title: 'Pages that never load', why: 'The page did not answer within 20 seconds. Google gives up too, so it can drop the page from search.', fix: 'Open the page yourself. If it hangs, check the route/loader for a redirect or data fetch that never finishes.' },
   'fetch.error': { area: 'Site health', title: 'Pages that could not be reached', why: 'The connection failed (DNS, TLS or network). Visitors and search engines get nothing.', fix: 'Check that the domain, hosting and certificate are working for this URL.' },
   'status.5xx': { area: 'Site health', title: 'Server errors', why: 'The server crashed on these pages. Repeated 5xx errors make Google crawl less and eventually drop pages.', fix: 'Check the hosting/runtime logs for these URLs and fix the error.' },

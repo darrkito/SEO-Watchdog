@@ -43,6 +43,7 @@ export type Extract = {
   app_shell_empty: boolean;
   text_hash: string | null;
   links: string[];
+  content_links?: string[]; // absent in snapshots created before this field existed
 };
 
 const ASSET = /\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|zip|mp4|webm|mp3|css|js|json|xml|txt|woff2?)$/i;
@@ -80,7 +81,7 @@ export function extractPage(f: Fetched): Extract {
     redirect_hops: f.redirects.hops, redirect_loop: f.redirects.loop, is_html,
     title: null, title_count: 0, meta_description: null, h1: [], canonical: null, canonical_count: 0, og_url: null,
     noindex: false, robots: '', lang: null, hreflang: [], jsonld_types: [], jsonld_invalid: 0,
-    faq_questions: [], faq_not_visible: [], word_count: 0, app_shell_empty: false, text_hash: null, links: [],
+    faq_questions: [], faq_not_visible: [], word_count: 0, app_shell_empty: false, text_hash: null, links: [], content_links: [],
   };
   const xRobots = (f.headers['x-robots-tag'] || '').toLowerCase();
   base.robots = xRobots;
@@ -105,11 +106,11 @@ export function extractPage(f: Fetched): Extract {
 
   const faq = doc.jsonld.filter((b: any) => b.ok).flatMap((b: any) => faqQuestions(b.data));
   const host = hostKey(f.final_url);
-  const links = new Set<string>();
+  const links = new Set<string>(), contentLinks = new Set<string>();
   for (const a of doc.anchors) {
     if (!a.abs || a.fragment_only || hostKey(a.abs) !== host) continue;
     const n = normalizeUrl(a.abs); // trailing slash kept: this is the URL we fetch; keys use norm()
-    if (n && !ASSET.test(new URL(n).pathname)) links.add(n);
+    if (n && !ASSET.test(new URL(n).pathname)) { links.add(n); if (a.in_content) contentLinks.add(n); }
   }
 
   return {
@@ -130,5 +131,6 @@ export function extractPage(f: Fetched): Extract {
     app_shell_empty: doc.word_count < 50 && (doc.markers.app_root_empty === true || doc.markers.next_root_empty === true),
     text_hash: contentHash(content),
     links: [...links].sort(),
+    content_links: [...contentLinks].sort(),
   };
 }

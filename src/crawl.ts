@@ -18,6 +18,7 @@ const UA = `Mozilla/5.0 (compatible; SEOWatchdog/0.1${process.env.WATCHDOG_CONTA
 const TIMEOUT_MS = Number(process.env.WATCHDOG_TIMEOUT_MS) || 20_000;
 const SEV = { info: 0, warn: 1, critical: 2 } as const;
 const TRACKED_BOTS = BOTS.filter((b: any) => ['search', 'retrieval', 'user'].includes(b.class)).map((b: any) => b.name as string);
+const AI_SEARCH_BOTS = BOTS.filter((b: any) => ['retrieval', 'user'].includes(b.class)).map((b: any) => b.name as string);
 
 export type RunSummary = {
   runId: number; site: Site; status: 'ok' | 'suspect'; pages: number; truncated: boolean; events: number;
@@ -133,12 +134,13 @@ export async function runSite(db: DatabaseSync, site: Site, { concurrency = 2, l
   const prevSitemap = prevRun ? JSON.parse((db.prepare("SELECT data_json FROM site_snapshots WHERE run_id = ? AND kind = 'sitemap'").get(prevRun.id) as { data_json: string } | undefined)?.data_json ?? '{}').urls ?? 0 : 0;
   const status = isSuspect(prevOk, curStatus, prevRun?.status === 'suspect', { prev: prevSitemap, cur: sitemap.size }) ? 'suspect' : 'ok';
   const newFindings: Finding[] = [], resolved: { rule_id: string; subject: string }[] = [];
+  const complete = !truncated && sm.found > 0 && home.status >= 200 && home.status < 400;
   if (own && status === 'ok') {
     const all = [
-      ...siteRules({ robotsMode: robots.mode, robotsReason: robots.reason, googleAllowed: botAccess.Googlebot !== false, sitemapFound: sm.found,
+      ...siteRules({ robotsMode: robots.mode, robotsReason: robots.reason, googleAllowed: botAccess.Googlebot !== false, blockedAiBots: AI_SEARCH_BOTS.filter((b: string) => botAccess[b] === false), sitemapFound: sm.found,
         sslDaysLeft: 'daysLeft' in ssl ? ssl.daysLeft : null, sslError: https && 'error' in ssl ? ssl.error : null, domainDaysLeft }),
       ...[...pages.values()].flatMap((p) => pageRules(p, site.market ? site.market.split(',') : [])),
-      ...crossRules(pages, { hasSitemap: sm.found > 0 }),
+      ...crossRules(pages, { hasSitemap: sm.found > 0, complete }),
     ];
     for (const f of merge(all)) {
       const row = db.prepare('SELECT id, status FROM findings WHERE site_id = ? AND rule_id = ? AND subject = ?').get(site.id, f.rule, f.subject) as { id: number; status: string } | undefined;
@@ -155,8 +157,7 @@ export async function runSite(db: DatabaseSync, site: Site, { concurrency = 2, l
     // Resolve what this run re-checked, plus pages that left the site (a complete crawl no longer reaches them:
     // found live on Blockchains.click's dynamic sitemap). A crawl cut off by the page limit proves nothing about the rest.
     const stale = db.prepare("SELECT id, rule_id, subject FROM findings WHERE site_id = ? AND status = 'open' AND last_run_id != ?").all(site.id, runId) as { id: number; rule_id: string; subject: string }[];
-    const complete = !truncated && sm.found > 0 && home.status >= 200 && home.status < 400; // a down site "loses" every page
-    for (const s of stale) if (s.subject === '' || curStatus.has(s.subject) || complete) {
+    for (const s of stale) if (canResolve(s, curStatus, complete)) {
       db.prepare("UPDATE findings SET status = 'resolved', resolved_at = datetime('now') WHERE id = ?").run(s.id);
       resolved.push(s);
     }
@@ -173,6 +174,9 @@ export async function runSite(db: DatabaseSync, site: Site, { concurrency = 2, l
     throw e;
   }
 }
+
+export const canResolve = (s: { rule_id: string; subject: string }, curStatus: Map<string, number>, complete: boolean) =>
+  (complete || !s.rule_id.startsWith('links.')) && (s.subject === '' || curStatus.has(s.subject) || complete);
 
 /** One finding per (rule, subject): highest severity, messages joined. */
 function merge(fs: Finding[]): Finding[] {

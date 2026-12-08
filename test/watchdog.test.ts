@@ -158,15 +158,23 @@ test('end-to-end: crawl, findings, resolve, suspect hold', async () => {
   const r2 = await runSite(db, site);
   const f2 = open();
   assert.ok(!f2.includes(`fetch.timeout ${base}/hang`) && !f2.includes(`indexability.noindex ${base}/b`), 'fixed issues resolve');
-  assert.ok(r2.resolved.length >= 2 && r2.newFindings.length === 0);
+  assert.ok(r2.resolved.length >= 2);
   assert.ok(!f2.includes(`sitemap.missing_indexable ${base}/orphan`), 'a page that left the site resolves its findings');
   const changes = db.prepare('SELECT field FROM events WHERE run_id = ? AND subject = ?').all(r2.runId, base + '/b') as { field: string }[];
   assert.ok(changes.some((c) => c.field === 'noindex'), 'noindex removal recorded as a change');
 
+  const linksBefore = open().filter((k) => k.startsWith('links.'));
+  assert.ok(linksBefore.length);
+  const limited = await runSite(db, { ...site, page_limit: 2 });
+  assert.equal(limited.truncated, true);
+  assert.ok(!limited.newFindings.some((f) => f.rule.startsWith('links.')));
+  assert.deepEqual(open().filter((k) => k.startsWith('links.')), linksBefore, 'incomplete crawl keeps existing link findings open');
+
+  const afterLimited = open();
   mode = 'down';
   const r3 = await runSite(db, site);
   assert.equal(r3.status, 'suspect');
-  assert.deepEqual(open(), f2, 'suspect run neither adds nor resolves findings');
+  assert.deepEqual(open(), afterLimited, 'suspect run neither adds nor resolves findings');
   const r4 = await runSite(db, site);
   assert.equal(r4.status, 'ok', 'second bad run in a row is believed');
   assert.ok(open().some((k) => k.startsWith('status.5xx')));

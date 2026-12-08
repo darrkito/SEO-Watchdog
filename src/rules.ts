@@ -33,6 +33,8 @@ export function pageRules({ ex, inSitemap }: CrawledPage, market: string[] = [])
   if (!ex.is_html) return out;
 
   if (ex.noindex && inSitemap) f('indexability.noindex', 'critical', `noindex on a sitemap URL (${ex.robots})`, null, 'seo §18 (fetch-failure → noindex)');
+  if (inSitemap && !ex.noindex && /(?:^|[\s,:])(?:nosnippet|max-snippet\s*:\s*0)(?=$|[\s,])/i.test(ex.robots))
+    f('snippet.blocked', 'info', `Snippets are blocked (${ex.robots})`);
   if (ex.canonical && hostKey(ex.canonical) !== hostKey(ex.final_url))
     f('canonical.cross_host', 'critical', `Canonical points to another host: ${ex.canonical}`, null, 'Dizayn duplicated SITE_URL');
   else if (ex.canonical && inSitemap && norm(ex.canonical) !== norm(ex.final_url))
@@ -65,7 +67,7 @@ export function pageRules({ ex, inSitemap }: CrawledPage, market: string[] = [])
 }
 
 /** Rules that need the whole crawl: duplicates, hreflang pairs, sitemap coverage. Keys are norm()'d URLs. */
-export function crossRules(pages: Map<string, CrawledPage>, { hasSitemap }: { hasSitemap: boolean }): Finding[] {
+export function crossRules(pages: Map<string, CrawledPage>, { hasSitemap, complete = false }: { hasSitemap: boolean; complete?: boolean }): Finding[] {
   const out: Finding[] = [];
   const ok = (p?: CrawledPage) => !!p && p.ex.status === 200 && p.ex.is_html;
 
@@ -98,6 +100,18 @@ export function crossRules(pages: Map<string, CrawledPage>, { hasSitemap }: { ha
 
   if (hasSitemap) for (const p of pages.values()) if (!p.inSitemap && isIndexable(p.ex))
     out.push({ rule: 'sitemap.missing_indexable', severity: 'warn', subject: p.ex.url, message: 'Indexable page reachable by links but not in the sitemap', ref: 'seo §18 (Blockchains.click)' });
+  if (complete) {
+    const incoming = new Map<string, Set<string>>(), contextual = new Map<string, Set<string>>();
+    const target = (url: string) => { const key = norm(url); const p = key && pages.get(key); return p?.ex.redirect_hops ? norm(p.ex.final_url) : key; };
+    for (const [key, p] of pages) for (const [links, map] of [[p.ex.links, incoming], [p.ex.content_links ?? [], contextual]] as [string[], Map<string, Set<string>>][]) {
+      for (const link of links) { const dest = target(link); if (!dest || dest === target(key)) continue; if (!map.has(dest)) map.set(dest, new Set()); map.get(dest)!.add(target(key) || key); }
+    }
+    for (const [key, p] of pages) if (p.inSitemap && isIndexable(p.ex) && !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(path(p.ex.url))) {
+      const count = contextual.get(key)?.size ?? 0;
+      if (!incoming.get(key)?.size) out.push({ rule: 'links.orphan', severity: 'info', subject: p.ex.url, message: 'No other crawled page links to this page' });
+      else if (count < 2) out.push({ rule: 'links.few_contextual', severity: 'info', subject: p.ex.url, message: `${count} other page(s) link to this page from content` });
+    }
+  }
   return dedupe(out);
 }
 
@@ -105,6 +119,7 @@ export type SiteState = {
   robotsMode: 'parsed' | 'allow-all' | 'disallow-all';
   robotsReason: string | null;
   googleAllowed: boolean;
+  blockedAiBots?: string[];
   sitemapFound: number;
   sslDaysLeft: number | null;
   sslError: string | null;
@@ -116,6 +131,7 @@ export function siteRules(s: SiteState): Finding[] {
   const f = (rule: string, severity: Severity, message: string) => out.push({ rule, severity, subject: '', message });
   if (s.robotsMode === 'disallow-all') f('robots.unavailable', 'critical', `robots.txt: ${s.robotsReason}`);
   else if (!s.googleAllowed) f('robots.blocks_google', 'critical', 'robots.txt disallows Googlebot from /');
+  if (s.robotsMode === 'parsed' && s.blockedAiBots?.length) f('robots.blocks_ai_search', 'info', `robots.txt disallows AI search bots from /: ${s.blockedAiBots.join(', ')}`);
   if (!s.sitemapFound) f('sitemap.missing', 'warn', 'No sitemap found (robots.txt Sitemap: lines or well-known paths)');
   if (s.sslError) f('ssl.error', 'critical', `TLS check failed: ${s.sslError}`);
   else if (s.sslDaysLeft != null && s.sslDaysLeft < 21) f('ssl.expiring', 'critical', `TLS certificate expires in ${s.sslDaysLeft} days`);
