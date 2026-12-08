@@ -122,10 +122,11 @@ export function agentsPage(db: DatabaseSync, msg?: { error?: string; ok?: string
   const nameOf = (id: number) => { const s = sites.find((x) => x.id === id); return s ? cfgOf(s)?.short : undefined; };
   const card = (s: Site) => {
     const cfg = cfgOf(s)!, c = (q: string) => (db.prepare(q).get(s.id) as { n: number }).n;
+    const questions = c("SELECT COUNT(*) n FROM questions WHERE site_id = ? AND status = 'open'");
     const last = db.prepare("SELECT * FROM agent_runs WHERE site_id = ? AND status != 'running' ORDER BY id DESC LIMIT 1").get(s.id) as any;
     return h`<a class="card site-card" href="/agents/${cfg.short}"><div class="row"><span class="host">${cfg.label}</span></div>
       <div class="verdict">${c("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND status = 'pending'") ? chip('warn', `${c("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND status = 'pending'")} waiting for you`) : chip('good', 'Nothing waiting')}
-        ${c("SELECT COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity != 'info'")} open issues</div>
+        ${c("SELECT COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity != 'info'")} open issues ${questions ? ` · ${questions} questions` : ''}</div>
       <div class="muted small">Last run: ${last ? `${LABEL[last.agent] ?? last.agent} ${last.status} ${ago(last.finished_at ?? last.started_at)}` : 'never'} · agents on: ${cfg.capabilities.filter((a) => ALL_AGENTS.includes(a)).length}</div></a>`;
   };
   return layout('Agents', h`<p class="small"><a href="/">← All sites</a></p>
@@ -157,6 +158,7 @@ export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: 
   if (!site) return null;
   const cfg = cfgOf(site)!, id = site.id;
   const pending = db.prepare("SELECT * FROM approvals WHERE status = 'pending' AND site_id = ? ORDER BY id DESC").all(id) as any[];
+  const questions = db.prepare("SELECT * FROM questions WHERE site_id = ? AND status = 'open' ORDER BY created_at, id").all(id) as any[];
   const topicCount = (db.prepare("SELECT COUNT(*) n FROM topics WHERE site_id = ? AND status = 'new'").get(id) as { n: number }).n;
   const topics = db.prepare(`SELECT * FROM topics WHERE site_id = ? AND status = 'new' ORDER BY score DESC, id${allTopics ? '' : ' LIMIT 10'}`).all(id) as any[];
   const writing = new Set(inFlight().filter((k) => k.startsWith(`writer:${id}:topic:`)).map((k) => Number(k.split(':')[3])));
@@ -181,6 +183,9 @@ export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: 
     <h1>${cfg.label}</h1>
     ${msg?.error ? h`<div class="banner warn">${msg.error}</div>` : ''}${msg?.ok ? h`<div class="banner info">${msg.ok}</div>` : ''}
     ${workingBanner(db, id)}${killCard(db, id)}
+    ${questions.length ? h`<h2 id="questions">Questions for you</h2>` : ''}
+    ${questions.slice(0, 3).map((q) => h`<div class="card"><b>${q.topic_title}</b><p>${q.question}</p><form method="post" action="/agents/question"><input type="hidden" name="site" value="${id}"><input type="hidden" name="id" value="${q.id}"><textarea name="answer" maxlength="1000"></textarea><div><button class="btn primary" name="action" value="answer">Save answer</button> <button class="btn" name="action" value="drop">No answer, drop it</button></div></form></div>`)}
+    ${questions.length > 3 ? h`<p>${questions.length - 3} more waiting.</p>` : ''}
     <h2>Waiting for you${pending.length ? ` (${pending.length})` : ''}</h2>
     ${pending.length ? pending.map((a) => approvalCard(db, a)) : h`<div class="card empty">Nothing to approve.</div>`}
     <h2>Agents</h2>
@@ -203,6 +208,15 @@ export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: 
 export function agentsPost(db: DatabaseSync, action: string, form: URLSearchParams): string {
   const agent = form.get('agent') ?? '', site = Number(form.get('site'));
   const known = () => { if (!ALL_AGENTS.includes(agent) || !agentSites(db).some((s) => s.id === site)) throw new Error('Unknown agent or site.'); };
+  if (action === 'question') {
+    if (!agentSites(db).some((s) => s.id === site)) throw new Error('Unknown site.');
+    const id = Number(form.get('id')), choice = form.get('action'), answer = (form.get('answer') ?? '').trim();
+    if (choice !== 'answer' && choice !== 'drop') throw new Error('Bad action.');
+    if (choice === 'answer' && (!answer || answer.length > 1000)) throw new Error('Answer must be 1 to 1000 characters.');
+    const result = db.prepare("UPDATE questions SET status = ?, answer = ?, answered_at = datetime('now') WHERE id = ? AND site_id = ? AND status = 'open'").run(choice === 'answer' ? 'answered' : 'dismissed', choice === 'answer' ? answer : null, id, site);
+    if (!result.changes) throw new Error('Question is no longer open.');
+    return choice === 'answer' ? 'Answer saved.' : 'Question dropped.';
+  }
   if (action === 'kill') { db.prepare("INSERT INTO agent_settings (agent, site_id, enabled) VALUES ('*', 0, ?) ON CONFLICT(agent, site_id) DO UPDATE SET enabled = excluded.enabled").run(form.get('enabled') === '1' ? 1 : 0); if (form.get('enabled') === '1') { const n = resumeQueued(db); return `Agents resumed${n ? `: ${n} queued job${n === 1 ? '' : 's'} continue in order` : ''}.`; } return 'Paused. Jobs already running finish; everything else waits in the queue and nothing is cancelled.'; }
   if (action === 'decide') { const id = Number(form.get('id')), a = form.get('action'); if (a !== 'approve' && a !== 'reject') throw new Error('Bad action.'); decide(db, id, a); return a === 'approve' ? 'Approved. Publishing now: it goes live after the deploy is confirmed.' : 'Rejected.'; }
   if (action === 'fix-all') return queueFix(db, site, 'all');

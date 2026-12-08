@@ -25,7 +25,8 @@ const INTRO = `Eres el CEREBRO de un equipo de dos. Tú investigas, decides y es
 
 NO tienes acceso a los archivos del repo: no puedes leerlos ni editarlos. Tienes WebSearch y WebFetch para investigar. Todo lo que necesitas del repo está en este mensaje.`;
 
-const POST_META = `{ "slug": "...", "enSlug": "... (solo si el sitio tiene versión en inglés con otro slug)", "claims": [ { "claim": "afirmación factual del post", "source": "archivo del repo o URL que abriste" } ] }`;
+const POST_META = `{ "slug": "...", "enSlug": "... (solo si el sitio tiene versión en inglés con otro slug)", "ownFact": { "quote": "cita literal", "file": "archivo del repo u owner" }, "claims": [ { "claim": "afirmación factual del post", "source": "archivo del repo o URL que abriste" } ] }`;
+// Si no hay hecho propio, sustituye ownFact por needsFact: una pregunta breve al dueño.
 const FIXER_META = `{ "fixed": [ids], "skipped": [ { "id": n, "reason": "..." } ] }`;
 
 const neverWriteSection = (items?: string[]) => items?.length ? [
@@ -34,6 +35,7 @@ const neverWriteSection = (items?: string[]) => items?.length ? [
 ].join('\n') : '';
 
 export const ACCEPTANCE: string[] = [
+  "Salvo si solo cambias el título, incluye un hecho específico de este negocio, como precio, plazo, tamaño, proceso, límite, caso real o respuesta del dueño; no un eslogan ni un dato general del sector. Copia su cita literal en ownFact o, en vez de ownFact, pide un dato con needsFact en una pregunta breve en español que el dueño pueda responder en 1 a 3 frases.",
   "Ninguna raya larga (—) en texto nuevo.",
   "Cada sección contesta lo que promete su encabezado en las primeras frases y luego explica, sin introducciones ni rodeos. El largo es el que la respuesta necesite.",
   "Toda afirmación sobre materiales, medidas, plazos, normas o comparaciones está en meta.claims con fuente (URL abierta o archivo del repo). Si no tiene fuente, quítala o reescríbela sin esa afirmación.",

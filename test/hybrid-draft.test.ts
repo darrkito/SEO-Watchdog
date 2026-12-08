@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { lintDetails, draftTopicHybrid, researchFor, researchPlanOptions, retitleLimit, factsOf, guidesOf, startDraft, git, LimitError, type Ctx } from '../src/agents/agents.ts';
+import { validOwnFact, writerAgent, improverAgent, lintAdded, lintDetails, draftTopicHybrid, researchFor, researchPlanOptions, retitleLimit, factsOf, guidesOf, startDraft, git, LimitError, type Ctx } from '../src/agents/agents.ts';
 import { simulateOrder, type WorkOrder } from '../src/agents/orders.ts';
 import { openDb } from '../src/db.ts';
 
@@ -49,8 +49,8 @@ function fixture(t: TestContext) {
   const c: Ctx = { db, site, cfg, usage: [], log: () => {} };
   const topic = { id: 1, title: 'New hybrid post', slug: 'new-post', query: 'new post', action: 'new', why: 'test' };
   const s = startDraft(c, topic, publishAt);
-  const order: WorkOrder & { meta: { slug: string } } = {
-    title: 'Insert post', analysis: 'Add the requested post.', meta: { slug: topic.slug },
+  const order: WorkOrder & { meta: { slug: string; ownFact: { quote: string; file: string } } } = {
+    title: 'Insert post', analysis: 'Add the requested post.', meta: { slug: topic.slug, ownFact: { quote: factText, file: 'facts.txt' } },
     steps: [{ n: 1, file: 'blog.ts', do: 'insert-after', anchor: lastPost, text: newPost }],
     mustContain: ['New hybrid post'], forbiddenPaths: [], doneWhen: 'The post is inserted.',
   };
@@ -89,6 +89,17 @@ test('hybrid draft commits the post and creates a pending approval', async (t) =
   assert.equal(c.db.prepare('SELECT status FROM topics WHERE id = 1').get()!.status, 'drafted');
   assert.ok(git(s.wt, 'show', `${s.branch}:blog.ts`).includes(newPost));
   assert.equal(git(s.wt, 'rev-list', '--count', `origin/main..${s.branch}`).trim(), '1');
+});
+
+test('hybrid retries an unparseable planner reply without asking a question', async (t) => {
+  const { c, topic, s, order, override } = fixture(t);
+  let calls = 0;
+  const out = await draftTopicHybrid(c, topic, publishAt, s, { ...override, plan: async () => ++calls === 1 ? 'not JSON' : JSON.stringify(order) });
+  assert.match(out, /hybrid:/);
+  assert.equal(calls, 2);
+  assert.equal(c.db.prepare('SELECT status FROM topics WHERE id = 1').get()!.status, 'drafted');
+  assert.equal(c.db.prepare('SELECT COUNT(*) n FROM questions').get()!.n, 0);
+  assert.equal(c.db.prepare('SELECT COUNT(*) n FROM approvals').get()!.n, 1);
 });
 
 test('hybrid usage limit becomes LimitError and cleans the worktree', async (t) => {
@@ -200,4 +211,51 @@ test('research is cached by site, slug and kind; failures restore planner web to
   assert.match(logs[0], /offline/);
   assert.deepEqual(researchPlanOptions(failed), { tools: ['WebSearch', 'WebFetch'], maxTurns: 20 });
   await assert.rejects(researchFor(c, { ...topic, slug: 'limit' }, 'brief', async () => { throw new LimitError('limit'); }), LimitError);
+});
+
+
+test('own facts require a literal quote from the named source, allowing whitespace differences', () => {
+  const facts = [{ file: 'facts.txt', text: factText }, { file: 'owner', text: 'Atendemos pedidos en tres días hábiles.' }];
+  assert.equal(validOwnFact({ ownFact: { file: 'facts.txt', quote: 'Authorized price: 1200 MXN.  Contact: ventas@example.test.' } }, facts), true);
+  assert.equal(validOwnFact({ ownFact: { file: 'facts.txt', quote: 'Authorized price: 1500 MXN. Contact: ventas@example.test.' } }, facts), false);
+  assert.equal(validOwnFact({ ownFact: { file: 'owner', quote: 'Atendemos pedidos en tres días hábiles.' } }, facts), true);
+});
+
+test('needsFact stops before execution and leaves the topic unchanged', async (t) => {
+  const { c, topic, s, override } = fixture(t); let executions = 0;
+  const out = await draftTopicHybrid(c, topic, publishAt, s, { ...override, plan: async () => JSON.stringify({ meta: { needsFact: '¿Cuánto tarda el servicio?' } }), execute: async () => { executions++; throw new Error('unexpected execution'); } });
+  assert.match(out, /^waiting: needs a fact from the owner:/);
+  assert.equal(executions, 0);
+  assert.equal(c.db.prepare('SELECT status FROM topics WHERE id = 1').get()!.status, 'new');
+  assert.equal(c.db.prepare('SELECT question FROM questions').get()!.question, '¿Cuánto tarda el servicio?');
+  assert.equal(c.db.prepare('SELECT COUNT(*) n FROM approvals').get()!.n, 0);
+});
+
+test('both added-line lints reject leftovers and allow emoji joiners', () => {
+  for (const value of ['[insert', '[NEEDS', 'utm_source=chatgpt.com', '\u200b', '\u200c', '\u2060', '\ufeff', '\u00ad', '\ue000', '\uf8ff']) {
+    const diff = `diff --git a/copy.txt b/copy.txt\n+++ b/copy.txt\n+${value}`;
+    assert.ok(lintAdded(diff).length, value); assert.ok(lintDetails(diff).length, value);
+    assert.deepEqual(lintAdded(diff, undefined, ['copy.txt']), []);
+  }
+  assert.deepEqual(lintAdded('+++ b/x\n+👩‍💻'), []);
+});
+
+
+test('open questions block writer and improver until answered', async (t) => {
+  const { c, topic } = fixture(t);
+  c.db.prepare("INSERT INTO questions (site_id, slug, topic_title, question) VALUES (1, ?, ?, '¿Cuánto tarda?')").run(topic.slug, topic.title);
+  assert.match(await writerAgent({ ...c, args: { topicId: 1 } }), /waits for your answer/);
+  assert.match(await writerAgent(c), /no topics/);
+  assert.match(await improverAgent({ ...c, args: { slug: topic.slug } }), /waits for your answer/);
+  c.db.prepare("UPDATE questions SET status = 'answered', answer = 'Atendemos pedidos en tres días hábiles.', answered_at = datetime('now')").run();
+  const facts = (c.db.prepare("SELECT answer text, 'owner' file FROM questions WHERE status = 'answered'").all() as { file: string; text: string }[]);
+  assert.ok(validOwnFact({ ownFact: { file: 'owner', quote: facts[0].text } }, facts));
+});
+
+
+test('invented planner quote gets one correction then waits without execution', async (t) => {
+  const { c, topic, s, order, override } = fixture(t); let calls = 0;
+  const out = await draftTopicHybrid(c, topic, publishAt, s, { ...override, plan: async (prompt) => { calls++; if (calls === 2) assert.match(prompt, /cita no es literal/); return JSON.stringify({ ...order, meta: { ownFact: { file: 'facts.txt', quote: 'This invented business fact is definitely long enough.' } } }); } });
+  assert.equal(calls, 2); assert.match(out, /^waiting: needs a fact/);
+  assert.equal(c.db.prepare('SELECT COUNT(*) n FROM approvals').get()!.n, 0);
 });

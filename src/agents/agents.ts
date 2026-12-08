@@ -198,6 +198,7 @@ export function addedBlocks(diff: string): string[] {
   return out;
 }
 export function addedLines(diff: string): string[] { return diff.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1)); }
+const leftovers = (line: string): string[] => [/(?:\[insert|\[needs)/i.test(line) ? 'unfinished placeholder' : '', /utm_source=chatgpt\.com/i.test(line) ? 'ChatGPT tracking parameter' : '', /[\u200b\u200c\u2060\ufeff\u00ad\ue000-\uf8ff]/.test(line) ? 'invisible or private-use character' : ''].filter(Boolean);
 export function lintAdded(diff: string, only?: string[], derived: string[] = []): string[] {
   // generated files (e.g. llms.txt, whose line format contains " — ") are not copy the model wrote: judge only `only`, when given
   diff = stripDerived(diff, derived).diff;
@@ -205,6 +206,7 @@ export function lintAdded(diff: string, only?: string[], derived: string[] = [])
   const added = addedLines(judged), bad: string[] = [];
   if (added.some((l) => l.includes('—'))) bad.push('em-dash in new copy');
   if (added.some((l) => /\b(100% garantizad|el mejor del mundo|certificad[oa] iso)/i.test(l))) bad.push('unverifiable superlative/certification claim');
+  for (const problem of new Set(added.flatMap(leftovers))) bad.push(problem);
   return bad;
 }
 
@@ -223,6 +225,7 @@ export function lintDetails(diff: string, only?: string[], derived: string[] = [
       }
       const claim = line.match(/\b(100% garantizad|el mejor del mundo|certificad[oa] iso)/i);
       if (claim) bad.push(`${file}: unverifiable superlative or certification claim: "${claim[0]}"`);
+      for (const problem of leftovers(line)) bad.push(`${file}: ${problem}`);
       if (bad.length >= 8) return bad.slice(0, 8);
     }
   }
@@ -426,17 +429,34 @@ type Draftable = { id: number | null; title: string; slug: string; query: string
 
 export const NO_RESEARCH = 'No se hizo investigación externa: esta mejora es estructural. No agregues afirmaciones factuales nuevas (cifras, normas, comparaciones); usa solo el TEXTO ACTUAL DEL POST y los DATOS AUTORIZADOS DEL REPO.';
 
+const topicSlug = (t: Draftable) => t.action?.startsWith('merge:') ? t.action.slice(6) : t.slug;
+const blockedFact = (c: Ctx, slug: string) => !!c.db.prepare("SELECT 1 FROM questions WHERE site_id = ? AND slug = ? AND status IN ('open','dismissed')").get(c.site.id, slug);
+const ownerFacts = (c: Ctx): { file: string; text: string }[] => (c.db.prepare("SELECT answer FROM questions WHERE site_id = ? AND status = 'answered' AND answer IS NOT NULL ORDER BY answered_at DESC, id DESC LIMIT 20").all(c.site.id) as { answer: string }[]).map((r) => ({ file: 'owner', text: r.answer }));
+const ownerSection = (facts: { file: string; text: string }[]) => `RESPUESTAS DEL DUEÑO (hechos propios; se pueden citar en ownFact con file 'owner')\n${facts.map((f) => f.text).join('\n\n')}`;
+export function validOwnFact(meta: any, facts: { file: string; text: string }[]): boolean {
+  const f = meta?.ownFact, norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+  return typeof f?.quote === 'string' && typeof f?.file === 'string' && norm(f.quote).length >= 25 && facts.some((x) => x.file === f.file && norm(x.text).includes(norm(f.quote)));
+}
+const factQuestion = (c: Ctx, topic: Draftable, meta: any) => {
+  const question = typeof meta?.needsFact === 'string' && meta.needsFact.trim() ? meta.needsFact.trim().slice(0, 1000) : '¿Qué dato concreto de tu negocio podemos incluir sobre este tema?';
+  c.db.prepare("INSERT INTO questions (site_id, slug, topic_title, question) VALUES (?, ?, ?, ?) ON CONFLICT(site_id, slug) DO UPDATE SET topic_title=excluded.topic_title, question=excluded.question, answer=NULL, status='open', created_at=datetime('now'), answered_at=NULL").run(c.site.id, topicSlug(topic), topic.title, question);
+  return `waiting: needs a fact from the owner: ${question}`;
+};
+const metaOf = (text: string, hybrid = false): any => { try { const j = extractJson<any>(text); return (hybrid ? j?.meta : j) ?? {}; } catch { return null; } };
+class NeedsFact extends Error { meta: any; constructor(meta: any) { super('needs fact'); this.meta = meta; } }
+
 export const writerAgent: AgentFn = async (c) => {
   if (!c.cfg) throw new Error('no agent config for this site');
   if (c.args?.topicId != null) { // "Write now" on one topic of the backlog: no weekly cap, the owner asked for exactly this one
     const t = c.db.prepare('SELECT * FROM topics WHERE id = ? AND site_id = ?').get(c.args.topicId, c.site.id) as Draftable | undefined;
     if (!t) throw new Error('That topic is not in this site\'s backlog any more.');
     if ((t as any).status !== 'new') return `skipped: "${t.title}" is already ${(t as any).status}`;
+    if (blockedFact(c, topicSlug(t))) return `skipped: ${topicSlug(t)} waits for your answer`;
     return draftTopic(c, t, nextFreeDate(c.db, c.site.id));
   }
   const pending = c.db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'pending'").get(c.site.id) as { n: number };
   if (pending.n >= 2) return `skipped: ${pending.n} drafts already waiting for approval`;
-  const topic = c.db.prepare(`SELECT * FROM topics WHERE site_id = ? AND status = 'new' ORDER BY ${TOPIC_ORDER} DESC, id LIMIT 1`).get(c.site.id) as Draftable | undefined;
+  const topic = c.db.prepare(`SELECT * FROM topics WHERE site_id = ? AND status = 'new' AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.site_id = topics.site_id AND q.slug = CASE WHEN topics.action LIKE 'merge:%' THEN substr(topics.action, 7) ELSE topics.slug END AND q.status IN ('open','dismissed')) ORDER BY ${TOPIC_ORDER} DESC, id LIMIT 1`).get(c.site.id) as Draftable | undefined;
   if (!topic) return 'skipped: no topics in the backlog (the researcher runs Sundays)';
   return draftTopic(c, topic, nextPublishDate());
 };
@@ -445,6 +465,7 @@ export const writerAgent: AgentFn = async (c) => {
 export const improverAgent: AgentFn = async (c) => {
   const slug = c.args?.slug;
   if (!slug) throw new Error('improver needs a post slug');
+  if (blockedFact(c, slug)) return `skipped: ${slug} waits for your answer`;
   if (c.db.prepare("SELECT 1 FROM approvals WHERE site_id = ? AND kind = 'post' AND status IN ('pending', 'approved') AND json_extract(payload_json, '$.slug') = ?").get(c.site.id, slug)) return `skipped: ${slug} already has a draft waiting or being published`;
   const row = blogScores(c.db, c.site).find((r) => r.slug === slug);
   if (!row) throw new Error(`no crawled blog post with slug ${slug}`);
@@ -552,10 +573,11 @@ export async function draftTopicHybrid(c: Ctx, topic: Draftable, publishAt: stri
   let typeDefs = '';
   try { if (cfg.typeFile) typeDefs = extractTypeDecls(readFileSync(join(wt, cfg.typeFile), 'utf8'), cfg.typeNames ?? []); } catch { /* no type context available */ }
   const links = linksOf(c.db, c.site.id);
+  const owners = ownerFacts(c);
   const planInput = {
     typeDefs, links,
-    brief, research, priorFailure: c.priorFailure, neverWrite: cfg.neverWrite, miniAudit: topic.improveAction === 'retitle' ? NO_RESEARCH : MINI_AUDIT, rules: cfg.rules, writerRules: cfg.writerRules, audience: audience(c),
-    facts: factsOf(cfg, wt), guides: guidesOf(cfg, 14000, wt),
+    brief, research, priorFailure: c.priorFailure, neverWrite: cfg.neverWrite, miniAudit: topic.improveAction === 'retitle' ? NO_RESEARCH : MINI_AUDIT, rules: cfg.rules, writerRules: cfg.writerRules, audience: audience(c) + customerQuestions(new URL(c.site.url).hostname) + "\n" + ownerSection(owners),
+    facts: [...factsOf(cfg, wt), ...owners], guides: guidesOf(cfg, 14000, wt),
     example: exampleOf(cfg, wt), current: merge ? currentOf(cfg, wt, merge) : '',
     ranges: ranges.map((r) => ({ file: r.file, anchor: r.anchor, endAnchor: r.endAnchor, whole: r.whole })),
     insertPoints: merge ? [] : insertPointsFor(host, wt, topic.slug), allowedPaths: cfg.orderPaths, derivedPaths: cfg.derivedPaths,
@@ -568,7 +590,6 @@ export async function draftTopicHybrid(c: Ctx, topic: Draftable, publishAt: stri
     plan: async (p) => {
       const t = await ask(c, { role: 'plan', prompt: p, cwd: tmpdir(), ...researchPlanOptions(research), timeoutMs: 1_200_000 });
       c.log(`plan reply starts: ${t.slice(0, 160).replace(/\s+/g, ' ')}`);
-      planReplies.push(t);
       return t;
     },
     revise: (p) => ask(c, { role: 'revise', prompt: p, cwd: tmpdir(), tools: [], maxTurns: 2, timeoutMs: 600_000 }),
@@ -616,13 +637,24 @@ export async function draftTopicHybrid(c: Ctx, topic: Draftable, publishAt: stri
   };
   const deps = { ...defaults, ...override };
   const originalPlan = deps.plan, originalRevise = deps.revise;
-  deps.plan = async (p) => stripOrderDerived(await originalPlan(p), cfg.derivedPaths);
+  deps.plan = async (p) => {
+    let reply = await originalPlan(p), meta = metaOf(reply, true);
+    if (meta === null) return reply;
+    if (topic.improveAction !== 'retitle') {
+      if (!meta?.needsFact && meta?.ownFact && !validOwnFact(meta, planInput.facts)) { reply = await originalPlan(p + '\nLa cita no es literal. Cópiala exactamente o responde con needsFact.'); meta = metaOf(reply, true); }
+      if (meta === null) return reply;
+      if (meta?.needsFact || !validOwnFact(meta, planInput.facts)) throw new NeedsFact(meta);
+    }
+    planReplies.push(reply);
+    return stripOrderDerived(reply, cfg.derivedPaths);
+  };
   deps.revise = async (p) => stripOrderDerived(await originalRevise(p), cfg.derivedPaths);
   let result;
   try { result = await runHybrid(deps, { planPrompt: prompt, revisePrompt: slimPlanPrompt(planInput), patchContext: linksSection(links), rules: cfg.rules, allowedPaths: cfg.orderPaths, apply: process.env.AGENT_APPLY === 'codex' ? 'codex' : 'code' }); }
   catch (e) {
     git(wt, 'reset', '--hard');
     git(wt, 'clean', '-fd', '-e', 'node_modules');
+    if (e instanceof NeedsFact) return factQuestion(c, topic, e.meta);
     if (e instanceof HybridLimit) throw new LimitError(e.message);
     throw e;
   }
@@ -649,6 +681,7 @@ async function draftTopic(c: Ctx, topic: Draftable, publishAt: string): Promise<
   const { cfg, branch, wt, merge, opts, brief } = s;
   const synced = syncWorktree(cfg, branch);
   c.log(`synced to ${cfg.remote}/main ${synced.head.slice(0, 7)}${synced.moved ? ' (moved)' : ''}`);
+  const facts = [...factsOf(cfg, wt), ...ownerFacts(c)];
   const run = (extra = '') => ask(c, {
     cwd: wt, tools: topic.improveAction === 'retitle' ? ['Read', 'Grep', 'Glob', 'Edit', 'Write'] : ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'WebSearch', 'WebFetch'], maxTurns: 45, timeoutMs: 1_800_000,
     prompt: `Eres el redactor de ${c.site.url}. ${brief}
@@ -656,14 +689,27 @@ Trabaja SOLO editando archivos en este repo (no ejecutes comandos).
 ${topic.improveAction === 'retitle' ? NO_RESEARCH : `Investiga en la web fuentes primarias para cualquier dato no comercial y cítalas en sources solo si abriste la página.\n${MINI_AUDIT}`}
 ${cfg.rules}
 ${cfg.writerRules}
-${audience(c)}
-Al terminar responde SOLO con JSON: {"slug":"...","enSlug":"...","claims":[{"claim":"afirmación factual del post","source":"archivo del repo o URL abierta"}]}
+${audience(c)}${customerQuestions(new URL(c.site.url).hostname)}
+${ownerSection(ownerFacts(c))}
+DATOS AUTORIZADOS DEL REPO: ${JSON.stringify(facts)}
+Salvo si solo cambias el título, incluye un hecho específico de este negocio (precio, plazo, tamaño, proceso, límite, caso real o respuesta del dueño), no un eslogan ni un dato general. Copia una cita literal de al menos 25 caracteres en ownFact con su file, o, en vez de ownFact, pide un dato con needsFact: una pregunta breve en español que el dueño pueda responder en 1 a 3 frases.
+Al terminar responde SOLO con JSON: {"slug":"...","enSlug":"...","ownFact":{"quote":"cita literal","file":"archivo u owner"},"claims":[{"claim":"afirmación factual del post","source":"archivo del repo o URL abierta"}]}
 ${extra}`,
   });
   const verify = makeVerify(cfg, wt, opts);
-  let text = await run();
+  let text = await run(), retriedFact = false;
+  const requireMeta = (value: any) => { if (value === null) { git(wt, 'reset', '--hard'); git(wt, 'clean', '-fd', '-e', 'node_modules'); throw new Error('writer reply is not parseable JSON'); } return value; };
+  if (topic.improveAction !== 'retitle') {
+    let meta = requireMeta(metaOf(text));
+    if (!meta?.needsFact && meta?.ownFact && !validOwnFact(meta, facts)) { retriedFact = true; text = await run('La cita no es literal. Cópiala exactamente o responde con needsFact.'); meta = requireMeta(metaOf(text)); }
+    if (meta?.needsFact || !validOwnFact(meta, facts)) { git(wt, 'reset', '--hard'); git(wt, 'clean', '-fd', '-e', 'node_modules'); return factQuestion(c, topic, meta); }
+  }
   let err = verify();
   if (err) { text = await run(`Los chequeos automáticos fallaron, corrige solo esto:\n${err}`); err = verify(); }
+  if (topic.improveAction !== 'retitle') requireMeta(metaOf(text));
+  if (topic.improveAction !== 'retitle' && !retriedFact && !metaOf(text)?.needsFact && metaOf(text)?.ownFact && !validOwnFact(metaOf(text), facts)) { text = await run('La cita no es literal. Cópiala exactamente o responde con needsFact.'); err = verify(); }
+  if (topic.improveAction !== 'retitle') requireMeta(metaOf(text));
+  if (topic.improveAction !== 'retitle' && (metaOf(text)?.needsFact || !validOwnFact(metaOf(text), facts))) { git(wt, 'reset', '--hard'); git(wt, 'clean', '-fd', '-e', 'node_modules'); return factQuestion(c, topic, metaOf(text)); }
   c.progress?.('finishing');
   return finishDraft(c, topic, publishAt, { cfg, branch, wt, merge }, text, err);
 };

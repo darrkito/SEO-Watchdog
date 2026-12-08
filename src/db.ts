@@ -73,6 +73,9 @@ CREATE TABLE IF NOT EXISTS agent_calls (
 CREATE INDEX IF NOT EXISTS agent_calls_run ON agent_calls(run_id);
 CREATE TABLE IF NOT EXISTS research_cache (
   key TEXT PRIMARY KEY, site_id INTEGER, slug TEXT, text TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS questions (
+  id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL, slug TEXT NOT NULL, topic_title TEXT NOT NULL, question TEXT NOT NULL, answer TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','answered','dismissed')), created_at TEXT NOT NULL DEFAULT (datetime('now')), answered_at TEXT, UNIQUE (site_id, slug));
 CREATE TABLE IF NOT EXISTS approvals (
   id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL, agent TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
   payload_json TEXT NOT NULL, diff TEXT NOT NULL DEFAULT '',
