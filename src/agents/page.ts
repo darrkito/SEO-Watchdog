@@ -9,6 +9,7 @@ import { TARGET, type Segment } from './audience.ts';
 import type { Site } from '../db.ts';
 import { listJobs } from './jobs.ts';
 import { aiSummary } from './ai.ts';
+import { sellingPages } from './selling.ts';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const when = (a: string) => { const e = SCHEDULE.find((s) => s.agent === a)!; return `${e.days.length === 7 ? 'daily' : e.days.map((d) => DAYS[d]).join(' + ')} ${e.at} (Mexico City)`; };
@@ -152,6 +153,13 @@ const aiSection = (db: DatabaseSync, siteId: number, measured: boolean): Html =>
     <p class="muted small">WhatsApp clicks are approximate: a visit that used two buttons counts twice.</p><h3>Where ChatGPT visitors land (30 days)</h3>${pages.length ? h`<ul>${pages.map(([page, n]) => h`<li>${page}: ${n}</li>`)}</ul>` : h`<p class="muted small">No pages recorded yet.</p>`}</div>`;
 };
 
+const sellingSection = (db: DatabaseSync, site: Site, all: boolean, short: string): Html => {
+  const { rows, whatsapp } = sellingPages(db, site);
+  return h`<details id="selling" ${all ? raw('open') : ''}><summary>Selling pages</summary><p class="muted small">Missing facts are a word check; verify before acting. WhatsApp clicks (site total, 30 days): ${whatsapp ?? '–'}; per-page clicks are not available.</p>
+    <div class="card" style="overflow-x:auto"><table><thead><tr><th>Page</th><th>Google clicks 28d</th><th>AI clicks</th><th>AI impressions</th><th>ChatGPT visits</th><th>Links in</th><th>From content</th><th>Missing facts</th></tr></thead><tbody>${(all ? rows : rows.slice(0, 25)).map((r) => h`<tr><td><a href="${r.page}" target="_blank" rel="noopener">${r.page}</a></td><td>${r.clicks}</td><td>${r.aiClicks ?? ''}</td><td>${r.aiImpressions ?? ''}</td><td>${r.chatgpt ?? ''}</td><td>${r.links}</td><td>${r.contentLinks ?? ''}</td><td>${r.missing === null ? 'not checked' : r.missing.join(', ') || 'none'}</td></tr>`)}</tbody></table>
+    ${rows.length > 25 ? h`<p class="small"><a href="/agents/${short}?${all ? '' : 'all=1'}#selling">${all ? 'Show only the first 25' : `Show all ${rows.length}`}</a></p>` : ''}</div></details>`;
+};
+
 /** One page per site: its approvals, agents and controls, blog quality (when the site has a blog), topics and runs. */
 export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: string; ok?: string }, showAll = false, allTopics = false): string | null {
   const site = agentSites(db).find((s) => cfgOf(s)?.short === short);
@@ -196,6 +204,7 @@ export function siteAgentsPage(db: DatabaseSync, short: string, msg?: { error?: 
       ${ALL_AGENTS.filter((a) => cfg.capabilities.includes(a)).map(agentRow)}</tbody></table></div>
     ${cfg.capabilities.includes('improver') ? blogSection(db, site, showAll, cfg.short) : ''}
     ${aiSection(db, id, !!cfg.clarity)}
+    ${sellingSection(db, site, showAll, cfg.short)}
     ${effectsSection(db, id)}
     <h2 id="topics">Topic backlog</h2>
     <p class="muted small">"Write now" sends one topic to the writer immediately (about 5 to 10 minutes). The draft appears under "Waiting for you"; nothing goes live until you approve it.</p>

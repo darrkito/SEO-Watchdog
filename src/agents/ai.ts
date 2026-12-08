@@ -15,7 +15,10 @@ export function clarityRow(window: ClarityWindow, leads: boolean) {
 const runSnapshot = (project: string): Promise<string> => new Promise((resolve, reject) => {
   execFile(process.execPath, [join(import.meta.dirname, '../../scripts/clarity-snapshot.mjs'), project], { timeout: 300_000, maxBuffer: 4 << 20 }, (err, stdout, stderr) => err ? reject(new Error(stderr.trim() || err.message)) : resolve(stdout));
 });
-export async function aiAgent(c: Ctx, deps: { runner?: (project: string) => Promise<string>; alert?: (text: string) => Promise<unknown>; date?: string } = {}): Promise<string> {
+const runReport = (source: string, resource: string): Promise<string> => new Promise((resolve, reject) => {
+  execFile(process.execPath, [join(import.meta.dirname, '../../scripts/ai-report.mjs'), source, resource], { timeout: 300_000, maxBuffer: 4 << 20 }, (err, stdout, stderr) => err ? reject(new Error(stderr.trim() || err.message)) : resolve(stdout));
+});
+export async function aiAgent(c: Ctx, deps: { runner?: (project: string) => Promise<string>; reportRunner?: (source: string, resource: string) => Promise<string>; alert?: (text: string) => Promise<unknown>; date?: string } = {}): Promise<string> {
   if (!c.cfg?.clarity) throw new Error('no Clarity project for this site');
   const alert = deps.alert ?? sendAlert, date = deps.date ?? new Date().toISOString().slice(0, 10), project = c.cfg.clarity.project;
   let snapshot: Snapshot;
@@ -30,12 +33,27 @@ export async function aiAgent(c: Ctx, deps: { runner?: (project: string) => Prom
     c.db.exec('COMMIT');
   } catch (e) { c.db.exec('ROLLBACK'); throw e; }
   if (prior && prior.ai_sessions >= 20 && rows[0].ai_sessions < prior.ai_sessions * 0.6) await alert(`📉 ${c.site.url}: AI visits (7 days) ${prior.ai_sessions} -> ${rows[0].ai_sessions}`);
-  return `Clarity: 7d ${rows[0].sessions} visits, ${rows[0].ai_sessions} from AI; 30d ${rows[1].sessions} visits, ${rows[1].ai_sessions} from AI`;
+  const reports: string[] = [];
+  for (const [source, resource] of [['gsc', c.site.gsc_property], ['bing', c.site.url]] as const) {
+    try {
+      if (!resource) throw new Error('no Search Console property');
+      const report = JSON.parse(await (deps.reportRunner ?? runReport)(source, resource));
+      if (report.source !== `${source}_ai` || !Array.isArray(report.pages) || (source === 'gsc' ? ![report.clicks, report.impressions, report.ctr].every(Number.isFinite) : !Number.isFinite(report.citations))) throw new Error('invalid report');
+      c.db.prepare('INSERT OR REPLACE INTO ai_reports (site_id, date, source, clicks, impressions, ctr, citations, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(c.site.id, date, report.source, report.clicks ?? null, report.impressions ?? null, report.ctr ?? null, report.citations ?? null, JSON.stringify(report));
+      reports.push(`${source} AI: saved`);
+    } catch (e) { const msg = e instanceof Error ? e.message : String(e); reports.push(`${source} AI: failed (${msg})`); if (/login needed/i.test(msg)) { try { await alert(`${c.site.url}: ${msg}`); } catch { /* reporting must not fail the agent */ } } }
+  }
+  return `Clarity: 7d ${rows[0].sessions} visits, ${rows[0].ai_sessions} from AI; 30d ${rows[1].sessions} visits, ${rows[1].ai_sessions} from AI; ${reports.join('; ')}`;
 }
 export function aiSummary(db: DatabaseSync, siteId: number) {
   type Row = { date: string; sessions: number; ai_sessions: number; leads: number | null; ai_leads: number | null; data_json: string };
   const get = (days: number, limit: number) => db.prepare('SELECT date, sessions, ai_sessions, leads, ai_leads, data_json FROM ai_traffic WHERE site_id = ? AND days = ? ORDER BY date DESC LIMIT ?').all(siteId, days, limit) as Row[];
   const seven = get(7, 2), thirty = get(30, 1), clean = (r: Row | undefined) => r ? { date: r.date, sessions: r.sessions, ai_sessions: r.ai_sessions, leads: r.leads, ai_leads: r.ai_leads } : null;
-  if (!seven.length && !thirty.length) return null;
-  return { latest7: clean(seven[0]), previous7: clean(seven[1]), latest30: clean(thirty[0]), topChatGptPages: thirty[0] ? (JSON.parse(thirty[0].data_json) as ClarityWindow).chatgpt.topPages : {} };
+  const reports = Object.fromEntries(['gsc_ai', 'bing_ai'].map((source) => {
+    const rows = db.prepare('SELECT date, clicks, impressions, ctr, citations, data_json FROM ai_reports WHERE site_id = ? AND source = ? ORDER BY date DESC LIMIT 2').all(siteId, source) as { date: string; clicks: number | null; impressions: number | null; ctr: number | null; citations: number | null; data_json: string }[];
+    const totals = (r: typeof rows[number]) => ({ date: r.date, clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, citations: r.citations });
+    return [source, rows.length ? { ...totals(rows[0]), pages: JSON.parse(rows[0].data_json).pages.slice().sort((a: any, b: any) => (b.clicks ?? b.citations ?? 0) - (a.clicks ?? a.citations ?? 0)).slice(0, 10), previous: rows[1] ? totals(rows[1]) : null } : null];
+  }));
+  if (!seven.length && !thirty.length && !reports.gsc_ai && !reports.bing_ai) return null;
+  return { reports, latest7: clean(seven[0]), previous7: clean(seven[1]), latest30: clean(thirty[0]), topChatGptPages: thirty[0] ? (JSON.parse(thirty[0].data_json) as ClarityWindow).chatgpt.topPages : {} };
 }

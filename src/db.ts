@@ -90,6 +90,9 @@ CREATE TABLE IF NOT EXISTS ai_traffic (
   site_id INTEGER NOT NULL, date TEXT NOT NULL, days INTEGER NOT NULL, sessions INTEGER NOT NULL,
   ai_sessions INTEGER NOT NULL, leads INTEGER, ai_leads INTEGER, data_json TEXT NOT NULL,
   PRIMARY KEY (site_id, date, days));
+CREATE TABLE IF NOT EXISTS ai_reports (
+  site_id INTEGER NOT NULL, date TEXT NOT NULL, source TEXT NOT NULL, clicks INTEGER, impressions INTEGER, ctr REAL, citations INTEGER, data_json TEXT NOT NULL,
+  PRIMARY KEY (site_id, date, source));
 CREATE TABLE IF NOT EXISTS metrics (
   site_id INTEGER NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, query TEXT NOT NULL DEFAULT '', page TEXT NOT NULL DEFAULT '',
   clicks REAL NOT NULL DEFAULT 0, impressions REAL NOT NULL DEFAULT 0, position REAL NOT NULL DEFAULT 0,
