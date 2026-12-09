@@ -127,7 +127,15 @@ export function clampFutureDates(wt: string, base: string, publishAt: string | u
   return n;
 }
 /** git against the site's remote. With `remoteUrl` the remote is defined for this one command only (the owner's checkout stays untouched). */
-const gitRemote = (cfg: AgentSite, ...a: string[]) => git(cfg.worktree, ...(cfg.remoteUrl ? ['-c', `remote.${cfg.remote}.url=${cfg.remoteUrl}`, '-c', `remote.${cfg.remote}.fetch=+refs/heads/*:refs/remotes/${cfg.remote}/*`] : []), ...a);
+const gitRemote = (cfg: AgentSite, ...a: string[]) => a[0] === 'fetch' ? retrySync(() => gitRemoteOnce(cfg, ...a)) : gitRemoteOnce(cfg, ...a);
+/** Fetch is idempotent, so retry network drops (e.g. "No route to host") with 5s/15s/45s backoff. Push is not retried. */
+function retrySync<T>(fn: () => T, delaysMs = [5_000, 15_000, 45_000]): T {
+  for (let i = 0; ; i++) {
+    try { return fn(); }
+    catch (e) { if (i >= delaysMs.length) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delaysMs[i]); }
+  }
+}
+const gitRemoteOnce = (cfg: AgentSite, ...a: string[]) => git(cfg.worktree, ...(cfg.remoteUrl ? ['-c', `remote.${cfg.remote}.url=${cfg.remoteUrl}`, '-c', `remote.${cfg.remote}.fetch=+refs/heads/*:refs/remotes/${cfg.remote}/*`] : []), ...a);
 
 export function claudeOptions<T extends { role?: Role }>(o: T): T & { system?: string; effort?: string; model?: string } {
   return o.role ? { ...o, system: systemPrompt(o.role), effort: EFFORT[o.role], ...(MODEL[o.role] !== undefined ? { model: MODEL[o.role] } : {}) } : o;
