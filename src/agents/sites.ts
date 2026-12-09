@@ -345,7 +345,8 @@ AGENT_SITES['blockchains.click'] = {
   postFiles: slug => { const es = esSlugOf(AGENT_SITES['blockchains.click'].worktree, slug); return [`content/blog/${slug}.mdx`, ...(es ? [`content/blog-es/${es}.mdx`] : [])]; },
   wholeFile: true, checkLinks: true, guideFiles: [], factFiles: ['lib/fees.ts', 'lib/content/swapPairs.ts'],
   repo: '/home/darrkito/SwapperBetweenChains', worktree: '/home/darrkito/blockchains-agent-wt', remote: 'origin', liveBase: 'https://blockchains.click', indexnowKey: 'public/51ca5274bb9f9421ef6de205192a233b.txt',
-  blogUrl: slug => { const es = esSlugOf(AGENT_SITES['blockchains.click'].worktree, slug); return [...(es ? [`https://blockchains.click/es/blog/${es}`] : []), `https://blockchains.click/blog/${slug}`]; },
+  blogUrl: (s, en) => { const slug = en ?? s, es = esSlugOf(AGENT_SITES['blockchains.click'].worktree, slug); // the model sometimes returns the ES slug as `slug`; enSlug is the repo's own mapping
+    return [...(es ? [`https://blockchains.click/es/blog/${es}`] : []), `https://blockchains.click/blog/${slug}`]; },
   typecheck: ['node_modules/.bin/tsc', '--noEmit', '-p', '.'],
   orderPaths: ['content/blog/*', 'content/blog-es/*', 'lib/content/blogEsMap.ts'], derivedPaths: ['public/llms.txt'], unionPaths: ['lib/content/blogEsMap.ts', 'public/llms.txt'], contentPaths: ['content/blog/*', 'content/blog-es/*', 'lib/content/blogEsMap.ts', 'public/llms.txt'], lowRiskPaths: [],
   deployHint: 'Blockchains.Click deploys via GitHub Actions (deploy.yml) on push; if it is not live, check the Actions run.', liveTimeoutMin: 30,
