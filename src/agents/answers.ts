@@ -42,3 +42,15 @@ export async function checkAnswers(c: Ctx, call: typeof ask): Promise<string> {
   }
   return `Checked ${count} questions`;
 }
+
+/** Questions where the latest AI-answer check did NOT name the site: seeds for the researcher plus a prompt block (who AI recommends, what it cites). */
+export function aiGaps(db: import('node:sqlite').DatabaseSync, siteId: number): { queries: string[]; brief: string } {
+  const rows = db.prepare(`SELECT question, recommended_json, cited_json FROM ai_answers a WHERE site_id = ? AND named = 0
+    AND checked_at = (SELECT MAX(checked_at) FROM ai_answers WHERE site_id = a.site_id AND question = a.question) ORDER BY checked_at DESC LIMIT 8`).all(siteId) as { question: string; recommended_json: string; cited_json: string }[];
+  const list = (j: string) => { try { return (JSON.parse(j) as string[]).slice(0, 5); } catch { return []; } };
+  if (!rows.length) return { queries: [], brief: '' };
+  return {
+    queries: rows.map(r => r.question),
+    brief: `\nLa última revisión de respuestas de IA NO nombra al sitio en estas preguntas. Prioriza clusters que las respondan (una página que conteste la pregunta de forma directa, con datos propios verificables). Las marcas que aparecen son contexto: NUNCA las nombres ni enlaces en un post.\n${JSON.stringify(rows.map(r => ({ pregunta: r.question, recomienda: list(r.recommended_json), fuentes: list(r.cited_json).map(domain).filter(Boolean) })))}\n`,
+  };
+}

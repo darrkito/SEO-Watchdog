@@ -1,5 +1,5 @@
 import { checkSpeed } from './speed.ts';
-import { checkAnswers } from './answers.ts';
+import { checkAnswers, aiGaps } from './answers.ts';
 import { checkIndex } from './index.ts';
 import { measuring } from './measuring.ts';
 export { measuring } from './measuring.ts';
@@ -370,14 +370,15 @@ export const researcherAgent: AgentFn = async (c) => {
   const geoWords = [profile.city, profile.region, profile.country].filter((x): x is string => typeof x === 'string');
   const opts = { lang: c.cfg.lang, country: c.site.market.split(',')[0]?.trim() || profile.country || '', location: profile.city || '', ownHost: new URL(c.site.url).hostname };
   const taken = [...posts.flatMap((p) => [p.slug, p.title]), ...backlog];
-  const pool = await buildDemandPool(c.db, c.site.id, { ...opts, services, brandTerms: Array.isArray(profile.brand_terms) ? profile.brand_terms : [], offLimits: c.cfg.offLimits, seedKeywords: c.cfg.seedKeywords, geoWords, taken });
+  const gaps = aiGaps(c.db, c.site.id);
+  const pool = await buildDemandPool(c.db, c.site.id, { ...opts, services, brandTerms: Array.isArray(profile.brand_terms) ? profile.brand_terms : [], offLimits: c.cfg.offLimits, seedKeywords: [...gaps.queries, ...(c.cfg.seedKeywords ?? [])], geoWords, taken });
   const clusters = clusterQueries(pool), withGsc = clusters.filter((x) => x.gscImpressions > 0), fresh = clusters.filter((x) => x.gscImpressions === 0), shortlist = [...withGsc.slice(0, 30), ...fresh.slice(0, 30)]; // top GSC clusters are mostly already written, so half the slots go to clusters found by the seeds
   const wt = prepareWorktree(c.cfg, 'agent/research'), budget = makeBudget();
   const common = `Eres investigador de temas SEO y GEO para ${c.site.url}. Escribe title y slug en ${c.cfg.lang === 'en' ? 'inglés' : 'español'}.
 Posts existentes: ${JSON.stringify(posts)}. Slugs en backlog: ${JSON.stringify(backlog)}.
 ${c.cfg.research.context}
 ${c.cfg.research.priority}
-${audienceBrief(new URL(c.site.url).hostname)}${customerQuestions(new URL(c.site.url).hostname)}
+${audienceBrief(new URL(c.site.url).hostname)}${customerQuestions(new URL(c.site.url).hostname)}${gaps.brief}
 Elige hasta 12 clusters que el cliente ideal buscaría antes de comprar o contratar. Omite búsquedas sobre cosas que el negocio no vende (por ejemplo entradas para eventos). No inventes consultas. Evita duplicar posts y usa merge:<slug> para ampliarlos. No propongas un post por cada variación de la misma búsqueda: una necesidad, una página.
 ${c.cfg.rules}
 Clusters: ${JSON.stringify(shortlist.map((c) => ({ id: c.id, primary: c.primary, variants: c.members.map((m) => m.query), gscImpressions: c.gscImpressions, bestPosition: c.bestPosition, sources: c.sources })))}
