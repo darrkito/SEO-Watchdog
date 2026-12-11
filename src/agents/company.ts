@@ -86,24 +86,26 @@ export function todayTokens(db: DatabaseSync): number { return (db.prepare("SELE
 export function dailyBudget(): number { const n = Number(process.env.COMPANY_DAILY_TOKENS); return Number.isFinite(n) && n > 0 ? n : 40_000_000; }
 export function maxPerSiteDay(): number { const n = Number(process.env.COMPANY_MAX_PER_SITE_DAY); return Number.isInteger(n) && n >= 1 && n <= 20 ? n : 4; }
 export const DISPATCH_EVERY_MS = 2 * 3600_000;
+export let lastDispatch: { at: number; result: string } | null = null;
 let lastAt = 0, busy = false;
 export const resetDispatch = () => { lastAt = 0; busy = false; };
 export async function dispatchTick(db: DatabaseSync, deps = { run: runAgent, now: Date.now(), detect, measureOutcomes }): Promise<string> {
   if (busy) return 'busy';
   if (deps.now - lastAt < DISPATCH_EVERY_MS) return 'not yet';
-  if (isPaused(db)) return 'paused';
+  const record = (result: string) => { lastDispatch = { at: deps.now, result }; return result; };
+  if (isPaused(db)) return record('paused');
   const hm = mxNow(new Date(deps.now)).hm;
-  if (hm >= '01:00' && hm < '06:00') return 'daily chain window';
-  if (db.prepare("SELECT 1 FROM agent_runs WHERE status = 'running' LIMIT 1").get()) return 'agent running';
+  if (hm >= '01:00' && hm < '06:00') return record('daily chain window');
+  if (db.prepare("SELECT 1 FROM agent_runs WHERE status = 'running' LIMIT 1").get()) return record('agent running');
   lastAt = deps.now; busy = true;
   try {
     const sites = agentSites(db).sort((a, b) => sitePriority(a) - sitePriority(b));
     for (const site of sites) { for (const o of deps.detect(db, site)) upsertOpportunity(db, o); deps.measureOutcomes(db, site.id); }
-    if (todayTokens(db) >= dailyBudget()) return 'budget reached';
+    if (todayTokens(db) >= dailyBudget()) return record('budget reached');
     const rows = db.prepare("SELECT * FROM opportunities WHERE status = 'open' AND action != 'owner'").all() as any[];
     const candidates = rows.flatMap(o => { const site = sites.find(s => s.id === o.site_id); if (!site || !capable(site, o.action) || !isEnabled(db, o.action, site.id)) return []; const { n } = db.prepare("SELECT COUNT(*) n FROM opportunities WHERE site_id = ? AND status IN ('running','done','failed') AND date(updated_at) = date('now')").get(site.id) as { n: number }; return n < maxPerSiteDay() ? [{ o, site }] : []; });
     candidates.sort((a, b) => oppScore(b.o) - oppScore(a.o) || sitePriority(a.site) - sitePriority(b.site) || a.o.id - b.o.id);
-    const candidate = candidates[0]; if (!candidate) return 'nothing to do';
+    const candidate = candidates[0]; if (!candidate) return record('nothing to do');
     const { o, site } = candidate;
     db.prepare("UPDATE opportunities SET status = 'running', updated_at = datetime('now') WHERE id = ?").run(o.id);
     const since = new Date().toISOString().replace('T', ' ').slice(0, 19);
@@ -115,6 +117,6 @@ export async function dispatchTick(db: DatabaseSync, deps = { run: runAgent, now
       db.prepare(`UPDATE opportunities SET status = 'done', result = ?, measure_at = ${measure ? "datetime('now','+28 days')" : 'NULL'}, updated_at = datetime('now') WHERE id = ?`).run((run.output ?? '').slice(0, 500), o.id);
     } else if (!run || run.status === 'limited') { status = 'open'; db.prepare("UPDATE opportunities SET status = 'open', updated_at = datetime('now') WHERE id = ?").run(o.id); }
     else { status = 'failed'; db.prepare("UPDATE opportunities SET status = 'failed', result = ?, updated_at = datetime('now') WHERE id = ?").run((run.error ?? 'failed').slice(0, 500), o.id); }
-    return `dispatched ${o.kind} ${o.subject} on ${hostOf(site)}: ${status}`;
+    return record(`dispatched ${o.kind} ${o.subject} on ${hostOf(site)}: ${status}`);
   } finally { busy = false; }
 }

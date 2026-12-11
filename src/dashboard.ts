@@ -1,3 +1,4 @@
+import { companyPage, companyPost } from './views/company.ts';
 import { speedTab, answersTab } from './check-views.ts';
 import { aiSection } from './agents/page.ts';
 import { searchTab } from './search.ts';
@@ -507,7 +508,7 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
 }
 
 export function agentReturnPath(referer: string, host: string): string {
-  try { const ref = new URL(referer), p = ref.pathname; if (ref.host !== host || !/^https?:$/.test(ref.protocol) || !(/^\/agents(\/[a-z]+)?$/.test(p) || /^\/site\/\d+(\/page)?$/.test(p) || ['/','/sites','/approve','/activity','/settings'].includes(p))) return '/sites'; ref.searchParams.delete('ok'); ref.searchParams.delete('err'); ref.searchParams.delete('msg'); return p + ref.search; } catch { return '/sites'; }
+  try { const ref = new URL(referer), p = ref.pathname; if (ref.host !== host || !/^https?:$/.test(ref.protocol) || !(/^\/agents(\/[a-z]+)?$/.test(p) || /^\/site\/\d+(\/page)?$/.test(p) || ['/','/sites','/approve','/company','/activity','/settings'].includes(p))) return '/sites'; ref.searchParams.delete('ok'); ref.searchParams.delete('err'); ref.searchParams.delete('msg'); return p + ref.search; } catch { return '/sites'; }
 }
 
 export function startServer(port = Number(process.env.PORT) || 4321, opts: { preview?: boolean } = {}) {
@@ -535,6 +536,7 @@ export function startServer(port = Number(process.env.PORT) || 4321, opts: { pre
           try { return redirect(res, `${back}${back.includes('?') ? '&' : '?'}ok=${encodeURIComponent(agentsPost(db, url.pathname.slice(8), form))}`); }
           catch (e) { return redirect(res, `${back}${back.includes('?') ? '&' : '?'}err=${encodeURIComponent((e as Error).message)}`); }
         }
+        if (url.pathname === '/company/opp') { try { return redirect(res, '/company?ok=' + encodeURIComponent(companyPost(db, form))); } catch (e) { return redirect(res, '/company?err=' + encodeURIComponent((e as Error).message)); } }
         if (url.pathname === '/sites') {
           const r = await addSite(db, { url: form.get('url') ?? '', market: form.get('market') ?? '' });
           if (!r.ok) return send(res, 400, overviewPage(db, { error: r.error }));
@@ -567,6 +569,7 @@ export function startServer(port = Number(process.env.PORT) || 4321, opts: { pre
       if (url.pathname === '/') return send(res, 200, todayPage(db, flash));
       if (url.pathname === '/sites') return send(res, 200, overviewPage(db, flash));
       if (url.pathname === '/approve') return send(res, 200, approvePage(db, flash));
+      if (url.pathname === '/company') return send(res, 200, companyPage(db, flash));
       if (url.pathname === '/activity') return send(res, 200, fleetPage(db, flash));
       if (url.pathname === '/settings') return send(res, 200, layout('Settings', h`<h1>Settings</h1>${flash.error ? h`<div class="banner warn">${flash.error}</div>` : ''}${flash.ok ? h`<div class="banner info">${flash.ok}</div>` : ''}${killCard(db)}<h2>Auto mode</h2>${autoExplanation()}${agentSites(db).map(s => autoCard(db, s))}<h2>Watch a website</h2><form class="add card" method="post" action="/sites"><label>Website address<input name="url" required placeholder="example.com"></label><label>Countries it sells to<input name="market" placeholder="MX or MX,US" maxlength="40"></label><button class="btn primary">Add site</button></form><h2>Connections</h2>${(db.prepare("SELECT * FROM sites WHERE kind = 'own' ORDER BY id").all() as Site[]).map(s => { const collect = db.prepare("SELECT finished_at FROM agent_runs WHERE site_id = ? AND agent = 'collect' AND status = 'ok' ORDER BY id DESC LIMIT 1").get(s.id) as any; const bing = db.prepare("SELECT CASE WHEN output LIKE '%bing AI: failed%' THEN 'Failed' WHEN output LIKE '%bing AI: saved%' THEN 'Saved' ELSE status END status FROM agent_runs WHERE site_id = ? AND agent = 'ai' AND output LIKE '%bing AI:%' ORDER BY id DESC LIMIT 1").get(s.id) as any; return h`<div class="card"><b>${host(s.url)}</b><p>Search Console: ${s.gsc_property ? 'Connected' : 'Not connected'} · Clarity: ${cfgOf(s)?.clarity ? 'Measured' : 'Not measured'}</p><p>Last successful data collection: ${collect?.finished_at ? ago(collect.finished_at) : 'Never'}${bing ? ` · Last Bing AI report: ${bing.status}` : ''}</p></div>`; })}`));
       if (url.pathname === '/agents') return redirect(res, '/sites' + url.search);

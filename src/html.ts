@@ -75,7 +75,7 @@ export function trendChart(points: { at: string; critical: number; warn: number 
 }
 
 export function layout(title: string, body: Html, opts: { refresh?: number } = {}): string {
-  const nav = [['/', 'Today', 'M3 10 12 3l9 7v10h-6v-6H9v6H3z'], ['/sites', 'Sites', 'M3 5h18v14H3z M3 9h18'], ['/approve', 'Approve', 'M4 12l5 5L20 6'], ['/activity', 'Activity', 'M3 12h4l3-7 4 14 3-7h4'], ['/settings', 'Settings', 'M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M18 6l-2 2M8 16l-2 2 M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0']];
+  const nav = [['/', 'Today', 'M3 10 12 3l9 7v10h-6v-6H9v6H3z'], ['/sites', 'Sites', 'M3 5h18v14H3z M3 9h18'], ['/approve', 'Approve', 'M4 12l5 5L20 6'], ['/company', 'Team', 'M16 11a3 3 0 1 0-3-3 M8 11a3 3 0 1 0-3-3 M2 20c0-3 3-5 6-5s6 2 6 5 M14 15c3 0 8 1 8 5'], ['/activity', 'Activity', 'M3 12h4l3-7 4 14 3-7h4'], ['/settings', 'Settings', 'M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M18 6l-2 2M8 16l-2 2 M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0']];
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${esc(title)} · SEO Watchdog</title><meta name="theme-color" content="#151b2b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="Watchdog"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/assets/icon-192.png"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <style>${CSS}${SHELL_CSS}</style></head><body>
@@ -90,7 +90,7 @@ function labelTables(root=document){root.querySelectorAll('table').forEach(t=>{c
 labelTables();
 if(location.pathname.startsWith('/site/') && ['#blogs','#topics','#selling'].includes(location.hash) && (!new URLSearchParams(location.search).has('tab') || location.hash==='#selling' && new URLSearchParams(location.search).get('tab')!=='overview')){const u=new URL(location.href);u.searchParams.set('tab',location.hash==='#selling'?'overview':'content');location.replace(u.href)}
 document.querySelector('.tabs .on')?.scrollIntoView({block:'nearest',inline:'nearest'});
-const path=location.pathname, place=path.startsWith('/site/')||/^\\/agents\\/[a-z]+$/.test(path)?'/sites':['/sites','/approve','/activity','/settings'].includes(path)?path:'/';
+const path=location.pathname, place=path.startsWith('/site/')||/^\\/agents\\/[a-z]+$/.test(path)?'/sites':['/sites','/approve','/company','/activity','/settings'].includes(path)?path:'/';
 document.querySelectorAll('.app-nav a').forEach(a=>{if(a.dataset.place===place)a.setAttribute('aria-current','page')});
 const params=new URLSearchParams(location.search), flash=params.get('err')||params.get('ok')||params.get('msg');
 if(flash){const banner=[...document.querySelectorAll('main .banner')].find(b=>b.textContent.includes(flash));if(banner){banner.classList.add('toast');banner.setAttribute('role','status');const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Dismiss');close.textContent='×';close.onclick=()=>banner.remove();banner.append(close);if(!params.has('err'))setTimeout(()=>banner.remove(),5000)}['ok','err','msg'].forEach(k=>params.delete(k));history.replaceState(null,'',location.pathname+(params.size?'?'+params:'')+location.hash)}
