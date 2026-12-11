@@ -17,5 +17,9 @@ export function draftWarnings(db: DatabaseSync, a: any): string[] {
     const files = Array.isArray(p.files) && p.files.every((f: unknown) => typeof f === 'string') ? [...new Set([...p.files, ...diffFiles])] : [];
     if (!cfg || !files.length || !lowRiskOnly(files, cfg.lowRiskPaths)) out.push('This fix changes files outside the content folders, check it before publishing.');
   }
+  if (a.kind === 'post' || a.kind === 'fix') {
+    if (!p.director) out.push("Waiting for the Director's review.");
+    else if (p.director.verdict !== 'ok') out.push(`The Director scored this ${p.director.score}/10: ${(p.director.issues ?? []).join('; ')}`);
+  }
   return out;
 }

@@ -11,7 +11,7 @@ test('rules and role prompts', () => {
   assert.ok(lines.length <= 25);
   assert.equal(lines.length, 8);
   for (let i = 0; i < 8; i++) assert.match(lines[i], new RegExp(`^${i + 1}\\. `));
-  for (const [role, fragment] of Object.entries({ research: '900 palabras', plan: 'UNA orden', revise: 'problemas', review: '60 palabras', fixplan: 'UNA orden', analyst: '', other: '' })) {
+  for (const [role, fragment] of Object.entries({ research: '900 palabras', plan: 'UNA orden', revise: 'problemas', review: '60 palabras', fixplan: 'UNA orden', analyst: '', other: '', director: 'juzgas' })) {
     const prompt = systemPrompt(role as Role);
     assert.ok(prompt.startsWith(rules));
     assert.ok(fragment ? prompt.includes(`\n\n`) && prompt.includes(fragment) : prompt === rules);
@@ -19,11 +19,11 @@ test('rules and role prompts', () => {
 });
 
 test('effort defaults and validated overrides', () => {
-  const keys = ['AGENT_EFFORT', ...(['research', 'plan', 'revise', 'review', 'fixplan', 'analyst', 'other'] as Role[]).map(r => `AGENT_EFFORT_${r.toUpperCase()}`)];
+  const keys = ['AGENT_EFFORT', ...(['research', 'plan', 'revise', 'review', 'fixplan', 'analyst', 'other', 'director'] as Role[]).map(r => `AGENT_EFFORT_${r.toUpperCase()}`)];
   const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
   try {
     for (const k of keys) delete process.env[k];
-    assert.deepEqual({ ...EFFORT }, { research: 'medium', plan: 'medium', revise: 'low', review: 'low', fixplan: 'medium', analyst: 'medium', other: 'medium' });
+    assert.deepEqual({ ...EFFORT }, { research: 'medium', plan: 'medium', revise: 'low', review: 'low', fixplan: 'medium', analyst: 'medium', other: 'medium', director: 'high' });
     process.env.AGENT_EFFORT = 'xhigh';
     process.env.AGENT_EFFORT_REVIEW = 'max';
     assert.equal(EFFORT.review, 'max');
@@ -54,6 +54,7 @@ test('model defaults and per-role overrides', () => {
     delete process.env.AGENT_MODEL_RESEARCH; delete process.env.AGENT_MODEL_PLAN;
     assert.equal(MODEL.research, undefined);
     assert.equal(MODEL.plan, undefined);
+    assert.equal(MODEL.director, 'opus');
     const o = { prompt: 'hi', cwd: '/tmp', tools: [], maxTurns: 1, timeoutMs: 1000 };
     assert.equal(Object.hasOwn(claudeOptions({ ...o, role: 'research' }), 'model'), false);
     assert.equal(Object.hasOwn(claudeOptions({ ...o, role: 'plan' }), 'model'), false);

@@ -59,11 +59,12 @@ export function detect(db: DatabaseSync, site: Site, deps = { blogScores, positi
     const rows = db.prepare('SELECT question, named, cited_json, recommended_json FROM ai_answers WHERE site_id = ? ORDER BY checked_at DESC').all(site.id) as any[];
     const questions = new Map<string, any[]>();
     for (const r of rows) { const q = questions.get(r.question) ?? []; if (q.length < 2) q.push(r); questions.set(r.question, q); }
+    const rivals = new Set((db.prepare('SELECT domain FROM competitor_candidates WHERE site_id = ?').all(site.id) as { domain: string }[]).map(r => domain('https://' + r.domain)));
     const sources = new Map<string, string[]>();
     for (const [question, [latest, previous]] of questions) {
       if (latest.named === 0 && previous?.named === 1) add({ expert: 'geo', kind: 'ai_lost', subject: question, hypothesis: 'Un asistente de IA nos nombraba en esta pregunta y ya no.', evidence: { question, recommended: JSON.parse(latest.recommended_json) }, kpi: 'share_of_answer', impact: 4, confidence: 3, effort: 3, action: 'owner' });
       if (latest.named !== 0) continue;
-      for (const d of new Set<string>((JSON.parse(latest.cited_json) as string[]).map(domain))) { if (!d || d === domain(site.url)) continue; const examples = sources.get(d) ?? []; examples.push(question); sources.set(d, examples); }
+      for (const d of new Set<string>((JSON.parse(latest.cited_json) as string[]).map(domain))) { if (!d || d === domain(site.url) || rivals.has(d)) continue; const examples = sources.get(d) ?? []; examples.push(question); sources.set(d, examples); }
     }
     for (const [d, questions] of sources) if (questions.length >= 2) add({ expert: 'geo', kind: 'geo_source', subject: d, hypothesis: 'Los asistentes de IA citan este sitio en preguntas donde no aparecemos: conseguir estar listados o mencionados ahí.', evidence: { questions: questions.length, examples: questions.slice(0, 3) }, kpi: 'share_of_answer', impact: 3, confidence: 2, effort: 3, action: 'owner' });
   } catch {}

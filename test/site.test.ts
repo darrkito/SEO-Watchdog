@@ -16,7 +16,7 @@ import { approvePage } from '../src/views/approve.ts';
     db.exec(`INSERT INTO sites(id,url) VALUES (1,'https://luvory.com.mx'),(2,'https://example.com');
       INSERT INTO questions(site_id,slug,topic_title,question) VALUES (1,'a','A','One'),(1,'b','B','Two'),(1,'c','C','Three'),(1,'d','D','Four');
       INSERT INTO topics(site_id,title,slug) VALUES (1,'Topic','topic');
-      INSERT INTO approvals(site_id,agent,kind,title,payload_json,status) VALUES (1,'writer','post','Draft','{}','pending'),(1,'writer','post','Second draft','{}','pending');
+      INSERT INTO approvals(site_id,agent,kind,title,payload_json,status) VALUES (1,'writer','post','Draft','{"director":{"verdict":"ok","score":9}}','pending'),(1,'writer','post','Second draft','{"director":{"verdict":"ok","score":9}}','pending');
       INSERT INTO findings(site_id,rule_id,subject,severity,message) VALUES (1,'missing_title','https://luvory.com.mx/','warn','Missing');
       INSERT INTO findings(site_id,rule_id,subject,severity,message,status) VALUES (1,'missing_description','https://luvory.com.mx/','warn','Missing','muted');
       INSERT INTO runs(id,site_id,status,finished_at,stats_json) VALUES (1,1,'ok',datetime('now'),'{}');

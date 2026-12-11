@@ -1,0 +1,100 @@
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Site } from '../db.ts';
+import { ask, audience, mxNow, weeklySummary, type AgentFn } from './agents.ts';
+import { sendAlert } from '../alert.ts';
+import { aiSummary } from './ai.ts';
+import { postEffects, effectsSummary } from './effects.ts';
+import { EXPERTS, hostOf, todayTokens, dailyBudget } from './company.ts';
+import { extractJson } from './runner.ts';
+
+export const RUBRIC = readFileSync(new URL('./templates/director.md', import.meta.url), 'utf8');
+export const PASS_SCORE = 8;
+export type Verdict = { verdict: 'ok' | 'reject'; score: number; strengths: string[]; issues: string[]; top3: string[]; at: string };
+
+export function parseVerdict(text: string): Verdict {
+  const j = extractJson<any>(text);
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('no JSON object');
+  const n = Number(j.score), score = Number.isNaN(n) ? 0 : Math.max(0, Math.min(10, Math.round(n)));
+  const strings = (v: unknown, cap: number): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, cap) : [];
+  return { verdict: j.verdict === 'ok' && score >= PASS_SCORE ? 'ok' : 'reject', score, strengths: strings(j.strengths, 3), issues: strings(j.issues, 8), top3: strings(j.top3, 3), at: new Date().toISOString() };
+}
+export function directorPrompt(site: Site, a: { kind: string; title: string; payload_json: string; diff: string }, brief: string): string {
+  let p: any; try { p = JSON.parse(a.payload_json) ?? {}; } catch { p = {}; }
+  return `${RUBRIC}\n\nSITIO: ${site.url}\nTIPO: ${a.kind}\nTÍTULO: ${a.title}\nCONSULTA PRINCIPAL: ${p.query ?? p.slug ?? ''}\n${brief}\nDIFF (lo que se publicaría):\n${a.diff.slice(0, 40_000)}`;
+}
+export function applyVerdict(db: DatabaseSync, approvalId: number, v: Verdict): void {
+  const a = db.prepare('SELECT * FROM approvals WHERE id = ?').get(approvalId) as any;
+  if (!a || a.status !== 'pending') return;
+  const p = JSON.parse(a.payload_json); p.director = v;
+  db.prepare('UPDATE approvals SET payload_json = ? WHERE id = ?').run(JSON.stringify(p), approvalId);
+  if (v.verdict === 'reject') {
+    db.prepare("UPDATE approvals SET status = 'rejected', decided_at = datetime('now'), note = ? WHERE id = ?").run(`Director ${v.score}/10: ${v.issues.join('; ')}`.slice(0, 1000), approvalId);
+    if (typeof p.topicId === 'number') db.prepare("UPDATE topics SET status = 'rejected' WHERE id = ?").run(p.topicId);
+  }
+}
+export const directorAgent: AgentFn = async (c) => {
+  const rows = c.db.prepare("SELECT * FROM approvals WHERE site_id = ? AND status = 'pending' AND kind IN ('post','fix') AND json_extract(payload_json, '$.director') IS NULL ORDER BY id LIMIT 5").all(c.site.id) as any[];
+  if (!rows.length) return 'nothing to review';
+  const out: string[] = [];
+  for (const a of rows) {
+    const text = await ask(c, { role: 'director', cwd: tmpdir(), tools: ['WebSearch', 'WebFetch'], maxTurns: 8, timeoutMs: 900_000, prompt: directorPrompt(c.site, a, audience(c)) });
+    let v: Verdict; try { v = parseVerdict(text); } catch { v = { verdict: 'reject', score: 0, strengths: [], issues: ['El Director no devolvió un veredicto legible.'], top3: [], at: new Date().toISOString() }; }
+    applyVerdict(c.db, a.id, v); out.push(`#${a.id} ${v.verdict} ${v.score}/10`);
+    if (v.verdict === 'reject') await sendAlert(`🧑‍⚖️ Director rechazó ${a.title} (${v.score}/10) en ${hostOf(c.site)}: ${v.issues.slice(0, 3).join(' · ')}`);
+  }
+  return out.join('; ');
+};
+export function scorecard(db: DatabaseSync, siteId: number) {
+  const experts: Record<string, { open: number; done: number; failed: number; better: number; same: number; worse: number }> = {};
+  for (const r of db.prepare("SELECT expert, SUM(status = 'open') open, SUM(status = 'done' AND updated_at >= datetime('now','-7 days')) done, SUM(status = 'failed' AND updated_at >= datetime('now','-7 days')) failed, SUM(outcome = 'better') better, SUM(outcome = 'same') same, SUM(outcome = 'worse') worse FROM opportunities WHERE site_id = ? GROUP BY expert").all(siteId) as any[]) {
+    experts[r.expert] = { open: r.open, done: r.done, failed: r.failed, better: r.better ?? 0, same: r.same ?? 0, worse: r.worse ?? 0 };
+  }
+  const gate = db.prepare("SELECT COUNT(*) reviewed, COALESCE(SUM(json_extract(payload_json,'$.director.verdict') = 'ok'),0) passed, COALESCE(SUM(json_extract(payload_json,'$.director.verdict') = 'reject'),0) rejected, COALESCE(AVG(json_extract(payload_json,'$.director.score')),0) avgScore FROM approvals WHERE site_id = ? AND datetime(json_extract(payload_json,'$.director.at')) >= datetime('now','-7 days')").get(siteId);
+  const tokens: Record<string, number> = {};
+  for (const r of db.prepare("SELECT agent, SUM(tokens_in + tokens_out) n FROM agent_runs WHERE site_id = ? AND started_at >= datetime('now','-7 days') GROUP BY agent").all(siteId) as any[]) tokens[r.agent] = r.n;
+  let search = null, ai = null, effects = null;
+  try { search = weeklySummary(db, siteId).totals; } catch {}
+  try { ai = aiSummary(db, siteId); } catch {}
+  try { effects = effectsSummary(postEffects(db, siteId)).counts; } catch {}
+  const answers = db.prepare("SELECT COUNT(*) questions, COALESCE(SUM(named = 1),0) named FROM ai_answers a WHERE site_id = ? AND rowid = (SELECT rowid FROM ai_answers b WHERE b.site_id = a.site_id AND b.question = a.question ORDER BY checked_at DESC, rowid DESC LIMIT 1)").get(siteId);
+  const ownerTodo = (db.prepare("SELECT COUNT(*) n FROM opportunities WHERE site_id = ? AND status = 'open' AND action = 'owner'").get(siteId) as { n: number }).n;
+  return { experts, gate, tokens, search, ai, answers, effects, ownerTodo };
+}
+export const boardAgent: AgentFn = async (c) => {
+  const day = mxNow().date, data = scorecard(c.db, c.site.id);
+  const text = await ask(c, { role: 'director', cwd: tmpdir(), tools: [], maxTurns: 2, timeoutMs: 600_000, prompt: `Eres el Director de la agencia que lleva ${c.site.url}. Escribe en español la junta semanal para el dueño, máximo 350 palabras, sin markdown pesado:
+1) KPIs de la semana (clics no-marca, posiciones, visitas desde IA, preguntas de IA donde nos nombran) con números de abajo.
+2) Por experto: qué hizo, qué resultado medido tiene (better/same/worse), y tu decisión: mantener, dar más trabajo o corregir. Nombres de expertos: ${JSON.stringify(EXPERTS)}.
+3) Puerta de calidad: cuántos cambios revisaste, cuántos pasaron, puntaje medio; si rechazas casi todo, di qué tiene que mejorar el equipo.
+4) Las 5 prioridades de la próxima semana, concretas.
+5) Lo que necesitas del dueño (máx 3).
+Usa solo estos datos; si no alcanzan para concluir, dilo.
+${audience(c)}
+DATOS: ${JSON.stringify(data)}` });
+  c.db.prepare('INSERT INTO director_reports (site_id, kind, day, text, data_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT(site_id, kind, day) DO UPDATE SET text = excluded.text, data_json = excluded.data_json').run(c.site.id, 'weekly', day, text, JSON.stringify(data));
+  await sendAlert(`📋 Junta semanal ${hostOf(c.site)}\n${text.slice(0, 1500)}`); return text;
+};
+export function standupText(db: DatabaseSync, sites: Site[]): string {
+  const lines = [`🗓️ Standup ${mxNow().date}`];
+  for (const s of sites) {
+    const o = db.prepare("SELECT COALESCE(SUM(status = 'done' AND updated_at >= datetime('now','-24 hours')),0) done, COALESCE(SUM(status = 'failed' AND updated_at >= datetime('now','-24 hours')),0) failed, COALESCE(SUM(status = 'running' AND updated_at >= datetime('now','-24 hours')),0) running, COALESCE(SUM(status = 'open' AND action = 'owner'),0) ownerTodo FROM opportunities WHERE site_id = ?").get(s.id) as any;
+    const g = db.prepare("SELECT COUNT(*) reviewed, COALESCE(SUM(json_extract(payload_json,'$.director.verdict') = 'ok'),0) passed FROM approvals WHERE site_id = ? AND datetime(json_extract(payload_json,'$.director.at')) >= datetime('now','-24 hours')").get(s.id) as any;
+    lines.push(`${hostOf(s)}: ${o.done} hechas, ${o.failed} fallidas, ${o.running} en curso, ${o.ownerTodo} para el dueño, Director ${g.passed}/${g.reviewed} aprobadas`);
+  }
+  lines.push(`Tokens hoy: ${todayTokens(db)} de ${dailyBudget()}`); return lines.join('\n');
+}
+export async function standupTick(db: DatabaseSync, sites: Site[], now = new Date(), alert = sendAlert): Promise<boolean> {
+  const { date, hm } = mxNow(now); if (hm < '08:00') return false;
+  if (db.prepare("SELECT 1 FROM director_reports WHERE site_id = 0 AND kind = 'standup' AND day = ?").get(date)) return false;
+  const text = standupText(db, sites);
+  db.prepare("INSERT INTO director_reports (site_id, kind, day, text) VALUES (0, 'standup', ?, ?)").run(date, text);
+  await alert(text); return true;
+}
+export function directorTick(db: DatabaseSync, sites: Site[], run: (db: DatabaseSync, agent: string, site: Site, slot: string | null, args?: any) => Promise<void>): number {
+  let n = 0;
+  for (const site of sites) if (db.prepare("SELECT 1 FROM approvals WHERE site_id = ? AND status = 'pending' AND kind IN ('post','fix') AND json_extract(payload_json, '$.director') IS NULL LIMIT 1").get(site.id) && !db.prepare("SELECT 1 FROM agent_queue WHERE agent = 'director' AND site_id = ? AND state = 'failed'").get(site.id)) { void run(db, 'director', site, null); n++; }
+  return n;
+}
+export const COMPANY_AGENTS: Record<string, AgentFn> = { director: directorAgent, board: boardAgent };

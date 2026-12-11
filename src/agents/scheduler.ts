@@ -1,3 +1,4 @@
+import { COMPANY_AGENTS, directorTick, standupTick } from './director.ts';
 import { dispatchTick } from './company.ts';
 import { autoTick } from './auto.ts';
 // In-process scheduler. One job at a time (shared with the dashboard's crawls) because live trading bots share this Pi.
@@ -10,7 +11,8 @@ import { parseLimitReset } from './runner.ts';
 import { AGENT_SITES, type AgentSite } from './sites.ts';
 
 export const cfgOf = (site: Site): AgentSite | undefined => AGENT_SITES[new URL(site.url).hostname.replace(/^www\./, '')];
-export const capable = (site: Site, agent: string): boolean => agent === 'speed' ? !!cfgOf(site)?.capabilities.includes('crawl') : agent === 'answers' ? !!cfgOf(site)?.capabilities.includes('ai') : agent === 'index' ? !!(site.gsc_key && site.gsc_property && cfgOf(site)?.capabilities.includes('collect')) : !!cfgOf(site)?.capabilities.includes(agent);
+const agentFn = (a: string) => AGENTS[a] ?? COMPANY_AGENTS[a];
+export const capable = (site: Site, agent: string): boolean => agent === 'director' || agent === 'board' ? !!cfgOf(site) : agent === 'speed' ? !!cfgOf(site)?.capabilities.includes('crawl') : agent === 'answers' ? !!cfgOf(site)?.capabilities.includes('ai') : agent === 'index' ? !!(site.gsc_key && site.gsc_property && cfgOf(site)?.capabilities.includes('collect')) : !!cfgOf(site)?.capabilities.includes(agent);
 
 // Mexico City time. dow: 0 = Sunday. The daily chain (crawl -> collect -> analyst -> fixer) always starts at 01:30; researcher and writer sit 4h30 earlier than their original 18:00/20:00 slots. Keep the gaps if you move it.
 export const SCHEDULE: { agent: string; days: number[]; at: string }[] = [
@@ -24,6 +26,7 @@ export const SCHEDULE: { agent: string; days: number[]; at: string }[] = [
   { agent: 'fixer', days: [0, 1, 2, 3, 4, 5, 6], at: '03:00' },
   { agent: 'researcher', days: [0], at: '13:30' },
   { agent: 'writer', days: [0, 2], at: '15:30' }, // drafts for Monday and Wednesday
+  { agent: 'board', days: [0], at: '19:00' },
 ];
 export const ALL_AGENTS = SCHEDULE.map((s) => s.agent);
 
@@ -100,7 +103,7 @@ export function runAgent(db: DatabaseSync, agent: string, site: Site, slot: stri
     ctx.progress = (s, n) => setStage(db, id, s, n);
     status = 'ok';
     let output = '', error: string | null = null;
-    try { ctx.progress('working'); output = await AGENTS[agent](ctx); }
+    try { ctx.progress('working'); output = await agentFn(agent)(ctx); }
     catch (e) { status = e instanceof LimitError ? 'limited' : 'failed'; error = String((e as Error).message ?? e).slice(0, 1000); }
     db.prepare("UPDATE agent_runs SET finished_at = datetime('now'), status = ?, tokens_in = ?, tokens_out = ?, cost_usd = ?, output = ?, error = ? WHERE id = ?")
       .run(status, ctx.usage.reduce((a, u) => a + u.tokensIn, 0), ctx.usage.reduce((a, u) => a + u.tokensOut, 0), ctx.usage.reduce((a, u) => a + u.costUsd, 0), output.slice(0, 20_000), error, id);
@@ -122,6 +125,8 @@ export function runAgent(db: DatabaseSync, agent: string, site: Site, slot: stri
 export function tick(db: DatabaseSync, now = mxNow(), nowMs = Date.now()): void {
   void autoTick(db, nowMs).catch(e => console.error('auto tick:', e));
   void dispatchTick(db).then((r) => { if (r.startsWith('dispatched')) console.log('[company] ' + r); }).catch(e => console.error('company dispatch:', e));
+  directorTick(db, agentSites(db), runAgent);
+  void standupTick(db, agentSites(db)).catch(e => console.error('standup:', e));
   for (const site of agentSites(db)) for (const e of SCHEDULE) {
     if (!capable(site, e.agent) || !isEnabled(db, e.agent, site.id)) continue;
     const slot = `${e.agent}:${now.date}:${e.at}`;
@@ -148,7 +153,7 @@ export function resumeQueued(db: DatabaseSync): number {
   let n = 0;
   for (const q of db.prepare("SELECT * FROM agent_queue WHERE state IN ('queued','running') ORDER BY id").all() as { agent: string; site_id: number; slug: string }[]) {
     const site = db.prepare('SELECT * FROM sites WHERE id = ?').get(q.site_id) as Site | undefined;
-    if (!site || !AGENTS[q.agent] || queued.has(`${q.agent}:${q.site_id}:${q.slug}`)) continue;
+    if (!site || !agentFn(q.agent) || queued.has(`${q.agent}:${q.site_id}:${q.slug}`)) continue;
     n++; void runAgent(db, q.agent, site, null, queueArgs(q.slug));
   }
   return n;
@@ -161,7 +166,7 @@ export function retryQueued(db: DatabaseSync, queueId: number): void {
   const q = db.prepare("SELECT * FROM agent_queue WHERE id = ? AND state = 'failed'").get(queueId) as { agent: string; site_id: number; slug: string } | undefined;
   if (!q) return;
   const site = db.prepare('SELECT * FROM sites WHERE id = ?').get(q.site_id) as Site | undefined;
-  if (!site || !AGENTS[q.agent]) return;
+  if (!site || !agentFn(q.agent)) return;
   db.prepare("UPDATE agent_queue SET state = 'queued', attempts = 0, last_error = NULL, updated_at = datetime('now') WHERE id = ? AND state = 'failed'").run(queueId);
   void runAgent(db, q.agent, site, null, queueArgs(q.slug));
 }

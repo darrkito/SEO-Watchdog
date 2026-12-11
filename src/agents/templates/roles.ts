@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-export type Role = 'research' | 'plan' | 'revise' | 'review' | 'fixplan' | 'analyst' | 'other';
+export type Role = 'research' | 'plan' | 'revise' | 'review' | 'fixplan' | 'analyst' | 'other' | 'director';
 
 const rules = readFileSync(new URL('./claude-rules.md', import.meta.url), 'utf8').trimEnd();
 const appendices: Record<Role, string> = {
@@ -9,6 +9,7 @@ const appendices: Record<Role, string> = {
   revise: 'Corriges UNA orden: solo lo que dicen los problemas; JSON.',
   review: 'Decides ok o no; todos los problemas de una vez (como máximo 12), cada uno de máximo 60 palabras; JSON.',
   fixplan: 'Escribes UNA orden de trabajo en JSON; el texto del post va completo y final; sin comentarios.',
+  director: 'Eres el Director: juzgas o informas, no escribes contenido. Respondes solo en el formato pedido.',
   analyst: '',
   other: '',
 };
@@ -17,7 +18,7 @@ export function systemPrompt(role: Role): string {
 }
 
 const defaults: Record<Role, 'low' | 'medium' | 'high'> = {
-  research: 'medium', plan: 'medium', revise: 'low', review: 'low', fixplan: 'medium', analyst: 'medium', other: 'medium',
+  research: 'medium', plan: 'medium', revise: 'low', review: 'low', fixplan: 'medium', analyst: 'medium', other: 'medium', director: 'high',
 };
 export const EFFORT = Object.fromEntries((Object.keys(defaults) as Role[]).map((role) => [role, defaults[role]])) as Record<Role, 'low' | 'medium' | 'high'>;
 for (const role of Object.keys(defaults) as Role[]) {
@@ -29,7 +30,7 @@ for (const role of Object.keys(defaults) as Role[]) {
   } });
 }
 
-const modelDefaults: Record<Role, string | undefined> = { research: undefined, plan: undefined, revise: undefined, review: undefined, fixplan: undefined, analyst: undefined, other: undefined };
+const modelDefaults: Record<Role, string | undefined> = { research: undefined, plan: undefined, revise: undefined, review: undefined, fixplan: undefined, analyst: undefined, other: undefined, director: 'opus' };
 export const MODEL = Object.fromEntries((Object.keys(modelDefaults) as Role[]).map((role) => [role, modelDefaults[role]])) as Record<Role, string | undefined>;
 for (const role of Object.keys(modelDefaults) as Role[]) {
   Object.defineProperty(MODEL, role, { enumerable: true, get() {

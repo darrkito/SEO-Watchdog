@@ -96,6 +96,10 @@ CREATE TABLE IF NOT EXISTS approvals (
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','published','failed')),
   note TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), decided_at TEXT);
 -- Clicked-but-not-finished agent jobs, so a restart re-queues them instead of silently dropping them.
+CREATE TABLE IF NOT EXISTS director_reports (
+  id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('weekly','standup')),
+  day TEXT NOT NULL, text TEXT NOT NULL, data_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (site_id, kind, day));
 CREATE TABLE IF NOT EXISTS agent_queue (
   id INTEGER PRIMARY KEY, agent TEXT NOT NULL, site_id INTEGER NOT NULL, slug TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')),
   state TEXT NOT NULL DEFAULT 'queued', last_error TEXT, attempts INTEGER NOT NULL DEFAULT 0, updated_at TEXT,

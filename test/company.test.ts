@@ -30,6 +30,8 @@ test('detect deindexing and AI answer changes', fixture((db, site) => {
   assert.ok(found.some(o => o.kind === 'deindexed')); assert.ok(found.some(o => o.kind === 'ai_lost' && o.subject === 'q1'));
   assert.equal(found.find(o => o.kind === 'geo_source' && o.subject === 'foo.com')?.evidence.questions, 2);
   assert.ok(!found.some(o => o.kind === 'geo_source' && o.subject === 'studioyume.mx'));
+  db.prepare("INSERT INTO competitor_candidates (site_id, domain, url, status) VALUES (2, 'foo.com', 'https://foo.com', 'active')").run();
+  assert.ok(!detect(db, site, { blogScores: () => [], positions: () => null }).some(o => o.kind === 'geo_source' && o.subject === 'foo.com'));
 }));
 test('dispatch early exits', fixture(async (db) => {
   resetDispatch();

@@ -13,7 +13,7 @@ test('warnings, stale bulk selection, and Today inbox', () => {
   const dir = mkdtempSync(join(tmpdir(), 'today-')), db = openDb(join(dir, 'db'));
   try {
     db.exec("INSERT INTO sites (id,url) VALUES (1,'https://example.com');");
-    const a: any = { id: 2, site_id: 1, kind: 'post', title: 'Update', payload_json: '{"slug":"a"}', diff: '', created_at: null };
+    const a: any = { id: 2, site_id: 1, kind: 'post', title: 'Update', payload_json: '{"slug":"a","director":{"verdict":"ok","score":9}}', diff: '', created_at: null };
     assert.deepEqual(draftWarnings(db, a), []);
     assert.match(draftWarnings(db, { ...a, payload_json: 'bad' })[0], /could not be read/);
     assert.match(draftWarnings(db, { ...a, payload_json: '{"hybrid":{"problems":["Bad fact"]}}' })[0], /Bad fact/);
