@@ -5,6 +5,7 @@ import type { Site } from '../db.ts';
 import { ask, audience, mxNow, weeklySummary, type AgentFn } from './agents.ts';
 import { sendAlert } from '../alert.ts';
 import { aiSummary } from './ai.ts';
+import { positions } from '../search.ts';
 import { postEffects, effectsSummary } from './effects.ts';
 import { EXPERTS, hostOf, todayTokens, dailyBudget } from './company.ts';
 import { extractJson } from './runner.ts';
@@ -59,9 +60,11 @@ export function scorecard(db: DatabaseSync, siteId: number) {
   try { search = weeklySummary(db, siteId).totals; } catch {}
   try { ai = aiSummary(db, siteId); } catch {}
   try { effects = effectsSummary(postEffects(db, siteId)).counts; } catch {}
+  let top3: { targets: number; inTop3: number; inTop10: number } | null = null;
+  try { const yours = positions(db, siteId)?.yours; if (yours) top3 = { targets: yours.length, inTop3: yours.filter(r => r.now.position != null && r.now.position <= 3).length, inTop10: yours.filter(r => r.now.position != null && r.now.position <= 10).length }; } catch {}
   const answers = db.prepare("SELECT COUNT(*) questions, COALESCE(SUM(named = 1),0) named FROM ai_answers a WHERE site_id = ? AND rowid = (SELECT rowid FROM ai_answers b WHERE b.site_id = a.site_id AND b.question = a.question ORDER BY checked_at DESC, rowid DESC LIMIT 1)").get(siteId);
   const ownerTodo = (db.prepare("SELECT COUNT(*) n FROM opportunities WHERE site_id = ? AND status = 'open' AND action = 'owner'").get(siteId) as { n: number }).n;
-  return { experts, gate, tokens, search, ai, answers, effects, ownerTodo };
+  return { experts, gate, tokens, search, ai, answers, effects, ownerTodo, top3 };
 }
 export const boardAgent: AgentFn = async (c) => {
   const day = mxNow().date, data = scorecard(c.db, c.site.id);

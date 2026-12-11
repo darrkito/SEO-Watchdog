@@ -4,6 +4,7 @@ import { agentSites, capable, isEnabled, isPaused, runAgent } from './scheduler.
 import { mxNow } from './agents.ts';
 import { blogScores } from './blogscore.ts';
 import { positions } from '../search.ts';
+import { battle } from '../gaps.ts';
 import { postEffects } from './effects.ts';
 import { minTopicScore } from './topicdata.ts';
 import { domain } from './answers.ts';
@@ -28,7 +29,23 @@ export function upsertOpportunity(db: DatabaseSync, o: Opp): 'inserted' | 'updat
   return reopen ? 'reopened' : 'updated';
 }
 
-export function detect(db: DatabaseSync, site: Site, deps = { blogScores, positions }): Opp[] {
+const round1 = (n: number) => Math.round(n * 10) / 10;
+export function aeoRows(db: DatabaseSync, siteId: number): { slug: string; query: string; i: number; pos: number; page: string }[] {
+  const rows = db.prepare("SELECT query, page, SUM(impressions) i, SUM(impressions * position) / SUM(impressions) pos FROM metrics WHERE site_id = ? AND source = 'gsc' AND page != '' AND query != '' AND date >= date('now','-28 days') GROUP BY query, page HAVING i >= 30 AND pos BETWEEN 3 AND 15 ORDER BY i DESC LIMIT 200").all(siteId) as { query: string; page: string; i: number; pos: number }[];
+  const seen = new Set<string>();
+  return rows.flatMap(r => {
+    if (!/^(c[oó]mo|qu[eé]|cu[aá]nt[oa]s?|cu[aá]l(es)?|d[oó]nde|por ?qu[eé]|cu[aá]ndo|qui[eé]n|how|what|which|where|why|when|can|does|is)\b/i.test(r.query)) return [];
+    let path: string; try { path = new URL(r.page, 'https://example.com').pathname; } catch { return []; }
+    const slug = path.match(/^\/(?:en\/)?blog\/([^/]+)\/?$/)?.[1];
+    if (!slug || seen.has(slug)) return [];
+    seen.add(slug); return [{ ...r, slug }];
+  });
+}
+export function expertWeight(db: DatabaseSync, expert: string): number {
+  const r = db.prepare("SELECT COALESCE(SUM(outcome = 'better'),0) better, COALESCE(SUM(outcome = 'worse'),0) worse FROM opportunities WHERE expert = ? AND outcome IS NOT NULL AND updated_at >= datetime('now','-56 days')").get(expert) as { better: number; worse: number };
+  return Math.min(1.5, Math.max(0.5, 1 + 0.1 * (r.better - r.worse)));
+}
+export function detect(db: DatabaseSync, site: Site, deps = { blogScores, positions, battle }): Opp[] {
   const out: Opp[] = [];
   const add = (o: Omit<Opp, 'site_id'>) => out.push({ site_id: site.id, ...o });
   try {
@@ -68,6 +85,29 @@ export function detect(db: DatabaseSync, site: Site, deps = { blogScores, positi
     }
     for (const [d, questions] of sources) if (questions.length >= 2) add({ expert: 'geo', kind: 'geo_source', subject: d, hypothesis: 'Los asistentes de IA citan este sitio en preguntas donde no aparecemos: conseguir estar listados o mencionados ahí.', evidence: { questions: questions.length, examples: questions.slice(0, 3) }, kpi: 'share_of_answer', impact: 3, confidence: 2, effort: 3, action: 'owner' });
   } catch {}
+  try {
+    if (capable(site, 'improver')) for (const r of aeoRows(db, site.id)) {
+      if (out.some(o => o.subject === r.slug && (o.kind === 'retitle' || o.kind === 'improve'))) continue;
+      add({ expert: 'aeo', kind: 'answer_block', subject: r.slug, hypothesis: 'Una pregunta real con impresiones llega a este post: una respuesta directa bajo un H2 con la pregunta puede ganar el fragmento y la cita en IA.', evidence: { query: r.query, impressions: r.i, position: round1(r.pos), page: r.page }, kpi: 'ctr', impact: 3, confidence: 3, effort: 1, action: 'improver', action_args: { slug: r.slug, query: r.query, reasons: [`Agrega un H2 que sea la pregunta "${r.query}" y debajo una respuesta directa y autocontenida de 40 a 60 palabras con datos propios del negocio; luego el detalle. Search Console 28 días: ${r.i} impresiones, posición ${round1(r.pos)}.`] } });
+    }
+  } catch {}
+  try {
+    const rows = db.prepare("SELECT page, SUM(impressions) i, SUM(clicks) c, SUM(impressions * position) / SUM(impressions) pos FROM metrics WHERE site_id = ? AND source = 'gsc_page' AND page != '' AND date >= date('now','-28 days') GROUP BY page HAVING i >= 200 AND pos <= 8 ORDER BY i DESC").all(site.id) as { page: string; i: number; c: number; pos: number }[];
+    for (const r of rows.filter(r => { try { return !new URL(r.page, site.url).pathname.includes('/blog/') && r.c / r.i < 0.015; } catch { return false; } }).slice(0, 5)) add({ expert: 'sxo', kind: 'selling_ctr', subject: r.page, hypothesis: 'Página que vende con buena posición y casi sin clics: el title y la meta no convencen.', evidence: { impressions: r.i, clicks: r.c, position: round1(r.pos) }, kpi: 'ctr', impact: 4, confidence: 3, effort: 1, action: 'owner' });
+  } catch {}
+  let b: ReturnType<typeof battle> = null;
+  try { b = deps.battle(db, site); } catch {}
+  try {
+    const r = b?.reviews;
+    if (r && !r.own && r.rivals.length) add({ expert: 'local', kind: 'maps_missing', subject: 'google-maps', hypothesis: 'El negocio no aparece en Google Maps para sus búsquedas y los rivales sí.', evidence: { rivals: r.rivals.slice(0, 3) }, kpi: 'maps', impact: 5, confidence: 3, effort: 2, action: 'owner' });
+    if (r?.own && r.rivals[0] && (r.rivals[0].reviews ?? 0) > (r.own.reviews ?? 0) * 1.5) add({ expert: 'local', kind: 'reviews_gap', subject: 'google-reviews', hypothesis: 'Las reseñas son la palanca #1 de Maps (Whitespark 2026): el rival líder tiene muchas más.', evidence: { own: r.own, leader: r.rivals[0], missing: (r.rivals[0].reviews ?? 0) - (r.own.reviews ?? 0) }, kpi: 'reviews', impact: 4, confidence: 3, effort: 2, action: 'owner' });
+  } catch {}
+  try {
+    for (const a of (b?.actions ?? []).filter(a => !/maps|review|reseñ/i.test(a.text)).slice(0, 5)) add({ expert: 'competencia', kind: 'win', subject: a.text.slice(0, 120), hypothesis: a.fix, evidence: { text: a.text }, kpi: 'position', impact: 3, confidence: 2, effort: 3, action: 'owner' });
+  } catch {}
+  try {
+    for (const r of db.prepare("SELECT e.subject url, s.url rival FROM events e JOIN sites s ON s.id = e.site_id WHERE s.kind = 'competitor' AND s.parent_site_id = ? AND e.type = 'page.new' AND e.created_at >= datetime('now','-7 days') LIMIT 10").all(site.id) as { url: string; rival: string }[]) add({ expert: 'competencia', kind: 'rival_new_page', subject: r.url, hypothesis: 'Un rival publicó una página nueva: revisar si cubre una necesidad que nosotros no.', evidence: { rival: r.rival }, kpi: 'position', impact: 2, confidence: 2, effort: 2, action: 'owner' });
+  } catch {}
   return out;
 }
 
@@ -104,7 +144,9 @@ export async function dispatchTick(db: DatabaseSync, deps = { run: runAgent, now
     if (todayTokens(db) >= dailyBudget()) return record('budget reached');
     const rows = db.prepare("SELECT * FROM opportunities WHERE status = 'open' AND action != 'owner'").all() as any[];
     const candidates = rows.flatMap(o => { const site = sites.find(s => s.id === o.site_id); if (!site || !capable(site, o.action) || !isEnabled(db, o.action, site.id)) return []; const { n } = db.prepare("SELECT COUNT(*) n FROM opportunities WHERE site_id = ? AND status IN ('running','done','failed') AND date(updated_at) = date('now')").get(site.id) as { n: number }; return n < maxPerSiteDay() ? [{ o, site }] : []; });
-    candidates.sort((a, b) => oppScore(b.o) - oppScore(a.o) || sitePriority(a.site) - sitePriority(b.site) || a.o.id - b.o.id);
+    const weights = new Map<string, number>();
+    for (const { o } of candidates) if (!weights.has(o.expert)) weights.set(o.expert, expertWeight(db, o.expert));
+    candidates.sort((a, b) => oppScore(b.o) * weights.get(b.o.expert)! - oppScore(a.o) * weights.get(a.o.expert)! || sitePriority(a.site) - sitePriority(b.site) || a.o.id - b.o.id);
     const candidate = candidates[0]; if (!candidate) return record('nothing to do');
     const { o, site } = candidate;
     db.prepare("UPDATE opportunities SET status = 'running', updated_at = datetime('now') WHERE id = ?").run(o.id);

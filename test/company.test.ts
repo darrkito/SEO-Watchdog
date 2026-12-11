@@ -26,12 +26,12 @@ test('detect deindexing and AI answer changes', fixture((db, site) => {
     (2,'q1',datetime('now','-1 day'),1,'[]','[]',''),
     (2,'q1',datetime('now'),0,'["https://foo.com/a"]','[]',''),
     (2,'q2',datetime('now'),0,'["https://www.foo.com/b","https://studioyume.mx/x"]','[]','')`);
-  const found = detect(db, site, { blogScores: () => [], positions: () => null });
+  const found = detect(db, site, { blogScores: () => [], positions: () => null, battle: () => null });
   assert.ok(found.some(o => o.kind === 'deindexed')); assert.ok(found.some(o => o.kind === 'ai_lost' && o.subject === 'q1'));
   assert.equal(found.find(o => o.kind === 'geo_source' && o.subject === 'foo.com')?.evidence.questions, 2);
   assert.ok(!found.some(o => o.kind === 'geo_source' && o.subject === 'studioyume.mx'));
   db.prepare("INSERT INTO competitor_candidates (site_id, domain, url, status) VALUES (2, 'foo.com', 'https://foo.com', 'active')").run();
-  assert.ok(!detect(db, site, { blogScores: () => [], positions: () => null }).some(o => o.kind === 'geo_source' && o.subject === 'foo.com'));
+  assert.ok(!detect(db, site, { blogScores: () => [], positions: () => null, battle: () => null }).some(o => o.kind === 'geo_source' && o.subject === 'foo.com'));
 }));
 test('dispatch early exits', fixture(async (db) => {
   resetDispatch();

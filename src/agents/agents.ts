@@ -56,7 +56,7 @@ export function executorMode(): 'hybrid' | 'claude' {
 }
 
 export class LimitError extends Error {}
-export type Ctx = { runId?: number; priorFailure?: string; progress?: (stage: Stage, note?: string) => void; db: DatabaseSync; site: Site; cfg: AgentSite | undefined; usage: ClaudeResult[]; log: (m: string) => void; args?: { slug?: string; ids?: number[]; topicId?: number } };
+export type Ctx = { runId?: number; priorFailure?: string; progress?: (stage: Stage, note?: string) => void; db: DatabaseSync; site: Site; cfg: AgentSite | undefined; usage: ClaudeResult[]; log: (m: string) => void; args?: { slug?: string; ids?: number[]; topicId?: number; reasons?: string[]; query?: string } };
 export type AgentFn = (c: Ctx) => Promise<string>;
 
 // Never touched by an agent push, whatever the prompt says.
@@ -482,6 +482,12 @@ export const improverAgent: AgentFn = async (c) => {
   if (c.db.prepare("SELECT 1 FROM approvals WHERE site_id = ? AND kind = 'post' AND status IN ('pending', 'approved') AND json_extract(payload_json, '$.slug') = ?").get(c.site.id, slug)) return `skipped: ${slug} already has a draft waiting or being published`;
   const row = blogScores(c.db, c.site).find((r) => r.slug === slug);
   if (!row) throw new Error(`no crawled blog post with slug ${slug}`);
+  if (Array.isArray(c.args?.reasons) && c.args.reasons.length > 0 && c.args.reasons.every((r) => typeof r === 'string')) {
+    if (row.action === 'measuring') return `skipped: ${slug}: measuring`;
+    const reasons = c.args.reasons;
+    return draftTopic(c, { id: null, title: row.title || slug, slug, query: c.args.query ?? row.topQuery ?? '', action: `merge:${slug}`, improve: true, improveAction: 'improve', reasons,
+      why: `${reasons.join('; ')}${row.impressions ? `. Search Console 28d: ${row.impressions} impresiones, ${row.clicks} clics, posición media ${row.position}` : '. Sin datos de búsqueda aún'}` }, mxNow().date);
+  }
   if (!['retitle', 'improve', 'measuring'].includes(row.action)) return `skipped: ${slug}: ${row.action}`;
   const underlying = row.action === 'measuring' ? blogScores(c.db, c.site, true).find((r) => r.slug === slug)! : row;
   const improveAction = underlying.action === 'retitle' ? 'retitle' : 'improve';
