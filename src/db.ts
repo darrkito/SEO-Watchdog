@@ -124,6 +124,10 @@ CREATE TABLE IF NOT EXISTS topics (
   action TEXT NOT NULL DEFAULT 'new', why TEXT NOT NULL DEFAULT '', score REAL NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','drafted','published','rejected')),
   created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (site_id, slug));
+CREATE TABLE IF NOT EXISTS knowledge_proposals (
+  id INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT (datetime('now')), title TEXT NOT NULL, change TEXT NOT NULL,
+  source_url TEXT NOT NULL, source_date TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL, why TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('accepted','rejected')), reason TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS opportunities (
   id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL, expert TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
   hypothesis TEXT NOT NULL, evidence_json TEXT NOT NULL DEFAULT '{}', kpi TEXT NOT NULL DEFAULT '',

@@ -12,7 +12,7 @@ import { AGENT_SITES, type AgentSite } from './sites.ts';
 
 export const cfgOf = (site: Site): AgentSite | undefined => AGENT_SITES[new URL(site.url).hostname.replace(/^www\./, '')];
 const agentFn = (a: string) => AGENTS[a] ?? COMPANY_AGENTS[a];
-export const capable = (site: Site, agent: string): boolean => agent === 'director' || agent === 'board' ? !!cfgOf(site) : agent === 'speed' ? !!cfgOf(site)?.capabilities.includes('crawl') : agent === 'answers' ? !!cfgOf(site)?.capabilities.includes('ai') : agent === 'index' ? !!(site.gsc_key && site.gsc_property && cfgOf(site)?.capabilities.includes('collect')) : !!cfgOf(site)?.capabilities.includes(agent);
+export const capable = (site: Site, agent: string): boolean => agent === 'explorer' ? !!cfgOf(site) && new URL(site.url).hostname.replace(/^www\./, '') === 'studioyume.mx' : agent === 'director' || agent === 'board' || agent === 'authority' ? !!cfgOf(site) : agent === 'speed' ? !!cfgOf(site)?.capabilities.includes('crawl') : agent === 'answers' ? !!cfgOf(site)?.capabilities.includes('ai') : agent === 'index' ? !!(site.gsc_key && site.gsc_property && cfgOf(site)?.capabilities.includes('collect')) : !!cfgOf(site)?.capabilities.includes(agent);
 
 // Mexico City time. dow: 0 = Sunday. The daily chain (crawl -> collect -> analyst -> fixer) always starts at 01:30; researcher and writer sit 4h30 earlier than their original 18:00/20:00 slots. Keep the gaps if you move it.
 export const SCHEDULE: { agent: string; days: number[]; at: string }[] = [
@@ -27,6 +27,8 @@ export const SCHEDULE: { agent: string; days: number[]; at: string }[] = [
   { agent: 'researcher', days: [0], at: '13:30' },
   { agent: 'writer', days: [0, 2], at: '15:30' }, // drafts for Monday and Wednesday
   { agent: 'board', days: [0], at: '19:00' },
+  { agent: 'explorer', days: [5], at: '13:00' },
+  { agent: 'authority', days: [4], at: '13:00' },
 ];
 export const ALL_AGENTS = SCHEDULE.map((s) => s.agent);
 

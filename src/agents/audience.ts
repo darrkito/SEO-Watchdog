@@ -1,6 +1,7 @@
 // The owner's ideal-customer brief steers every agent: what to write about, in what tone, and what NOT to attract.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DATA_DIR } from '../db.ts';
 
 export type Segment = 'event' | 'planner' | 'corporate-event' | 'bulk' | 'labels' | 'other';
 /** Segments the owner wants to grow. */
@@ -32,7 +33,9 @@ export function audienceBrief(host: string): string {
 /** The distilled SEO and local-SEO playbook (Get Found + Whitespark 2026), appended to the prompts of every agent that writes or judges SEO. */
 export function seoPlaybook(): string {
   const f = join(import.meta.dirname, 'knowledge', 'seo-playbook.md');
-  return existsSync(f) ? `\n=== PLAYBOOK DE SEO (reglas a aplicar; las cifras de Whitespark son opinión de expertos) ===\n${readFileSync(f, 'utf8')}\n=== FIN DEL PLAYBOOK ===\n` : '';
+  if (!existsSync(f)) return '';
+  const updates = join(DATA_DIR, 'knowledge-updates.md');
+  return `\n=== PLAYBOOK DE SEO (reglas a aplicar; las cifras de Whitespark son opinión de expertos) ===\n${readFileSync(f, 'utf8')}\n=== FIN DEL PLAYBOOK ===\n` + (existsSync(updates) ? `\n=== ACTUALIZACIONES RECIENTES DEL PLAYBOOK (aprobadas por el Director; si chocan con lo anterior, gana la sección A de Google) ===\n${readFileSync(updates, 'utf8')}\n=== FIN DE LAS ACTUALIZACIONES ===\n` : '');
 }
 
 /** Real questions customers asked (WhatsApp, calls, email), one per line in `audience/<host>.questions.md`. The book's best topic source: "una pregunta de un cliente es un post". Empty when the owner has not supplied any. */
