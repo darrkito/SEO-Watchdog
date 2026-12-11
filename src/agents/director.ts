@@ -10,6 +10,7 @@ import { postEffects, effectsSummary } from './effects.ts';
 import { EXPERTS, hostOf, todayTokens, dailyBudget } from './company.ts';
 import { extractJson } from './runner.ts';
 import { explorerAgent, authorityAgent } from './explorer.ts';
+import { kitsAgent } from './kits.ts';
 
 export const RUBRIC = readFileSync(new URL('./templates/director.md', import.meta.url), 'utf8');
 export const PASS_SCORE = 8;
@@ -101,4 +102,4 @@ export function directorTick(db: DatabaseSync, sites: Site[], run: (db: Database
   for (const site of sites) if (db.prepare("SELECT 1 FROM approvals WHERE site_id = ? AND status = 'pending' AND kind IN ('post','fix') AND json_extract(payload_json, '$.director') IS NULL LIMIT 1").get(site.id) && !db.prepare("SELECT 1 FROM agent_queue WHERE agent = 'director' AND site_id = ? AND state = 'failed'").get(site.id)) { void run(db, 'director', site, null); n++; }
   return n;
 }
-export const COMPANY_AGENTS: Record<string, AgentFn> = { director: directorAgent, board: boardAgent, explorer: explorerAgent, authority: authorityAgent };
+export const COMPANY_AGENTS: Record<string, AgentFn> = { director: directorAgent, board: boardAgent, explorer: explorerAgent, authority: authorityAgent, kits: kitsAgent };

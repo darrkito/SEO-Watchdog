@@ -1,6 +1,7 @@
 import { COMPANY_AGENTS, directorTick, standupTick } from './director.ts';
 import { dispatchTick } from './company.ts';
 import { autoTick } from './auto.ts';
+import { kitsTick } from './kits.ts';
 // In-process scheduler. One job at a time (shared with the dashboard's crawls) because live trading bots share this Pi.
 import type { DatabaseSync } from 'node:sqlite';
 import { findSite, type Site } from '../db.ts';
@@ -12,7 +13,7 @@ import { AGENT_SITES, type AgentSite } from './sites.ts';
 
 export const cfgOf = (site: Site): AgentSite | undefined => AGENT_SITES[new URL(site.url).hostname.replace(/^www\./, '')];
 const agentFn = (a: string) => AGENTS[a] ?? COMPANY_AGENTS[a];
-export const capable = (site: Site, agent: string): boolean => agent === 'explorer' ? !!cfgOf(site) && new URL(site.url).hostname.replace(/^www\./, '') === 'studioyume.mx' : agent === 'director' || agent === 'board' || agent === 'authority' ? !!cfgOf(site) : agent === 'speed' ? !!cfgOf(site)?.capabilities.includes('crawl') : agent === 'answers' ? !!cfgOf(site)?.capabilities.includes('ai') : agent === 'index' ? !!(site.gsc_key && site.gsc_property && cfgOf(site)?.capabilities.includes('collect')) : !!cfgOf(site)?.capabilities.includes(agent);
+export const capable = (site: Site, agent: string): boolean => agent === 'explorer' ? !!cfgOf(site) && new URL(site.url).hostname.replace(/^www\./, '') === 'studioyume.mx' : agent === 'director' || agent === 'board' || agent === 'authority' || agent === 'kits' ? !!cfgOf(site) : agent === 'speed' ? !!cfgOf(site)?.capabilities.includes('crawl') : agent === 'answers' ? !!cfgOf(site)?.capabilities.includes('ai') : agent === 'index' ? !!(site.gsc_key && site.gsc_property && cfgOf(site)?.capabilities.includes('collect')) : !!cfgOf(site)?.capabilities.includes(agent);
 
 // Mexico City time. dow: 0 = Sunday. The daily chain (crawl -> collect -> analyst -> fixer) always starts at 01:30; researcher and writer sit 4h30 earlier than their original 18:00/20:00 slots. Keep the gaps if you move it.
 export const SCHEDULE: { agent: string; days: number[]; at: string }[] = [
@@ -129,6 +130,7 @@ export function tick(db: DatabaseSync, now = mxNow(), nowMs = Date.now()): void 
   void dispatchTick(db).then((r) => { if (r.startsWith('dispatched')) console.log('[company] ' + r); }).catch(e => console.error('company dispatch:', e));
   directorTick(db, agentSites(db), runAgent);
   void standupTick(db, agentSites(db)).catch(e => console.error('standup:', e));
+  kitsTick(db, agentSites(db), runAgent, now.hm);
   for (const site of agentSites(db)) for (const e of SCHEDULE) {
     if (!capable(site, e.agent) || !isEnabled(db, e.agent, site.id)) continue;
     const slot = `${e.agent}:${now.date}:${e.at}`;
