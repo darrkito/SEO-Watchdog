@@ -120,6 +120,15 @@ CREATE TABLE IF NOT EXISTS topics (
   action TEXT NOT NULL DEFAULT 'new', why TEXT NOT NULL DEFAULT '', score REAL NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','drafted','published','rejected')),
   created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (site_id, slug));
+CREATE TABLE IF NOT EXISTS opportunities (
+  id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL, expert TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
+  hypothesis TEXT NOT NULL, evidence_json TEXT NOT NULL DEFAULT '{}', kpi TEXT NOT NULL DEFAULT '',
+  impact INTEGER NOT NULL, confidence INTEGER NOT NULL, effort INTEGER NOT NULL,
+  action TEXT NOT NULL, action_args TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','running','done','failed','dismissed')),
+  result TEXT, measure_at TEXT, outcome TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (site_id, kind, subject));
 `;
 
 export function openDb(file = join(DATA_DIR, 'watchdog.db')): DatabaseSync {

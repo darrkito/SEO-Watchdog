@@ -1,3 +1,4 @@
+import { dispatchTick } from './company.ts';
 import { autoTick } from './auto.ts';
 // In-process scheduler. One job at a time (shared with the dashboard's crawls) because live trading bots share this Pi.
 import type { DatabaseSync } from 'node:sqlite';
@@ -120,6 +121,7 @@ export function runAgent(db: DatabaseSync, agent: string, site: Site, slot: stri
 
 export function tick(db: DatabaseSync, now = mxNow(), nowMs = Date.now()): void {
   void autoTick(db, nowMs).catch(e => console.error('auto tick:', e));
+  void dispatchTick(db).then((r) => { if (r.startsWith('dispatched')) console.log('[company] ' + r); }).catch(e => console.error('company dispatch:', e));
   for (const site of agentSites(db)) for (const e of SCHEDULE) {
     if (!capable(site, e.agent) || !isEnabled(db, e.agent, site.id)) continue;
     const slot = `${e.agent}:${now.date}:${e.at}`;

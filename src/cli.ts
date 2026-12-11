@@ -7,12 +7,15 @@ import { openDb, findSite, addSite, type Site } from './db.ts';
 import { runSite } from './crawl.ts';
 import { alertText, sendAlert } from './alert.ts';
 import { collectSerpPages } from './serppages.ts';
+import { detect, oppScore } from './agents/company.ts';
 
 const HELP = `seo-watchdog <command>
 
   add <url> [--market MX,US] [--limit 500] [--competitor-of <site>] [--ua googlebot|bingbot|default|"<string>"]
                             watch a site (own by default; --competitor-of marks it as a rival).
                             Own sites are fetched as Googlebot unless --ua says otherwise.
+  company-detect <site>     detect opportunities
+  company-backlog [site]    list open opportunities
   sites                     list watched sites
   run <site|all> [--concurrency 2] [--no-alert]
                             crawl, snapshot, diff, update findings, alert on new criticals
@@ -52,6 +55,16 @@ const posInt = (v: string | undefined, d: number, name: string) => {
 };
 
 switch (cmd) {
+  case 'company-detect': {
+    for (const o of detect(db, site(arg))) console.log(`${o.expert}\t${o.kind}\t${o.action}\tscore=${oppScore(o).toFixed(1)}\t${o.subject}`);
+    break;
+  }
+  case 'company-backlog': {
+    const id = arg ? site(arg).id : null;
+    const rows = db.prepare("SELECT * FROM opportunities WHERE status IN ('open','running') AND (? IS NULL OR site_id = ?) ORDER BY (1.0 * impact * confidence / MAX(1, effort)) DESC, id").all(id, id) as any[];
+    for (const o of rows) console.log(`${o.id}\t${o.expert}\t${o.kind}\t${o.action}\t${o.status}\t${oppScore(o).toFixed(1)}\t${o.subject}`);
+    break;
+  }
   case 'add': {
     if (!arg) die('usage: add <url>');
     const r = await addSite(db, { url: arg!, market: opt.market, limit: posInt(opt.limit, 500, 'limit'), competitorOf: opt['competitor-of'], ua: opt.ua });
