@@ -45,15 +45,21 @@ export async function aiAgent(c: Ctx, deps: { runner?: (project: string) => Prom
   }
   return `Clarity: 7d ${rows[0].sessions} visits, ${rows[0].ai_sessions} from AI; 30d ${rows[1].sessions} visits, ${rows[1].ai_sessions} from AI; ${reports.join('; ')}`;
 }
-export function aiSummary(db: DatabaseSync, siteId: number) {
+export function formCount(dataJson: string, date: string, formsSince?: string): number | null {
+  if (!formsSince || date < formsSince) return null;
+  try { return JSON.parse(dataJson)?.all?.events?.form_lead ?? 0; } catch { return null; }
+}
+export function aiSummary(db: DatabaseSync, siteId: number, formsSince?: string) {
   type Row = { date: string; sessions: number; ai_sessions: number; leads: number | null; ai_leads: number | null; data_json: string };
   const get = (days: number, limit: number) => db.prepare('SELECT date, sessions, ai_sessions, leads, ai_leads, data_json FROM ai_traffic WHERE site_id = ? AND days = ? ORDER BY date DESC LIMIT ?').all(siteId, days, limit) as Row[];
-  const seven = get(7, 2), thirty = get(30, 1), clean = (r: Row | undefined) => r ? { date: r.date, sessions: r.sessions, ai_sessions: r.ai_sessions, leads: r.leads, ai_leads: r.ai_leads } : null;
+  const seven = get(7, 2), thirty = get(30, 1), clean = (r: Row | undefined) => { if (!r) return null; const forms = formCount(r.data_json, r.date, formsSince); return { date: r.date, sessions: r.sessions, ai_sessions: r.ai_sessions, leads: r.leads, ai_leads: r.ai_leads, ...(forms !== null ? { forms } : {}) }; };
   const reports = Object.fromEntries(['gsc_ai', 'bing_ai'].map((source) => {
     const rows = db.prepare('SELECT date, clicks, impressions, ctr, citations, data_json FROM ai_reports WHERE site_id = ? AND source = ? ORDER BY date DESC LIMIT 2').all(siteId, source) as { date: string; clicks: number | null; impressions: number | null; ctr: number | null; citations: number | null; data_json: string }[];
     const totals = (r: typeof rows[number]) => ({ date: r.date, clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, citations: r.citations });
     return [source, rows.length ? { ...totals(rows[0]), pages: JSON.parse(rows[0].data_json).pages.slice().sort((a: any, b: any) => (b.clicks ?? b.citations ?? 0) - (a.clicks ?? a.citations ?? 0)).slice(0, 10), previous: rows[1] ? totals(rows[1]) : null } : null];
   }));
   if (!seven.length && !thirty.length && !reports.gsc_ai && !reports.bing_ai) return null;
-  return { reports, latest7: clean(seven[0]), previous7: clean(seven[1]), latest30: clean(thirty[0]), topChatGptPages: thirty[0] ? (JSON.parse(thirty[0].data_json) as ClarityWindow).chatgpt.topPages : {} };
+  let topChatGptPages: Record<string, number> = {};
+  try { if (thirty[0]) topChatGptPages = (JSON.parse(thirty[0].data_json) as ClarityWindow).chatgpt.topPages; } catch { /* unreadable snapshot */ }
+  return { reports, latest7: clean(seven[0]), previous7: clean(seven[1]), latest30: clean(thirty[0]), topChatGptPages };
 }

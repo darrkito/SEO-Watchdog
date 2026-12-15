@@ -300,7 +300,7 @@ const dayAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString(
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 /** Everything the analyst needs, computed in SQL so the model only interprets (cheap, and numbers are never invented). */
-export function weeklySummary(db: DatabaseSync, siteId: number, segments = true) {
+export function weeklySummary(db: DatabaseSync, siteId: number, segments = true, formsSince?: string) {
   const cur = win(db, siteId, dayAgo(8), dayAgo(2)), prev = win(db, siteId, dayAgo(15), dayAgo(9));
   const agg = (by: 'query' | 'page', from: string, to: string) => new Map((db.prepare(`SELECT ${by} k, SUM(clicks) c, SUM(impressions) i, SUM(position*impressions)/NULLIF(SUM(impressions),0) p FROM metrics WHERE site_id = ? AND source = '${by === 'page' ? 'gsc_page' : 'gsc'}' AND date BETWEEN ? AND ? GROUP BY ${by}`).all(siteId, from, to) as any[]).map((r) => [r.k, r]));
   const movers = (by: 'query' | 'page') => {
@@ -316,7 +316,7 @@ export function weeklySummary(db: DatabaseSync, siteId: number, segments = true)
   const findings = db.prepare("SELECT rule_id, severity, COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity != 'info' GROUP BY rule_id, severity ORDER BY n DESC LIMIT 12").all(siteId);
   const bing = db.prepare("SELECT query, SUM(clicks) clicks, SUM(impressions) impressions, ROUND(AVG(position),1) position FROM metrics WHERE site_id = ? AND source = 'bing' AND date >= ? GROUP BY query ORDER BY impressions DESC LIMIT 10").all(siteId, dayAgo(35));
   return { period: { now: `${dayAgo(8)}..${dayAgo(2)}`, before: `${dayAgo(15)}..${dayAgo(9)}` }, totals: { now: { ...cur, p: r1(cur.p) }, before: { ...prev, p: r1(prev.p) } },
-    aiTraffic: aiSummary(db, siteId), queries: movers('query'), pages: movers('page'), strikingDistance: striking, sitemapPagesWithNoSearchImpressions30d: { count: noVis.length, sample: noVis.slice(0, 12) }, openFindings: findings, bingTopQueries: bing, effectOfOurPosts: effectsSummary(postEffects(db, siteId)), ...(segments ? { audienceSegments: segmentShare(db, siteId) } : {}) };
+    aiTraffic: aiSummary(db, siteId, formsSince), queries: movers('query'), pages: movers('page'), strikingDistance: striking, sitemapPagesWithNoSearchImpressions30d: { count: noVis.length, sample: noVis.slice(0, 12) }, openFindings: findings, bingTopQueries: bing, effectOfOurPosts: effectsSummary(postEffects(db, siteId)), ...(segments ? { audienceSegments: segmentShare(db, siteId) } : {}) };
 }
 
 /** Share of Google impressions/clicks (28d) going to each customer segment: the number that shows whether the SEO turn is working. */
@@ -337,7 +337,7 @@ export function dropAlert(s: ReturnType<typeof weeklySummary>): string | null {
 }
 
 export const analystAgent: AgentFn = async (c) => {
-  const s = weeklySummary(c.db, c.site.id, !!c.cfg?.segments);
+  const s = weeklySummary(c.db, c.site.id, !!c.cfg?.segments, c.cfg?.clarity?.formsSince);
   if (!s.totals.now.i && !s.totals.before.i) return 'no Search Console data yet; run collect first';
   const googleUpdates = await fetchRankingUpdates();
   const alert = dropAlert(s);
@@ -349,7 +349,7 @@ export const analystAgent: AgentFn = async (c) => {
 Usa solo estos números; si algo no se puede concluir con tan pocos datos, dilo. No inventes volúmenes ni causas.
 effectOfOurPosts compara cada post reescrito contra las páginas que no tocamos en las mismas fechas (better, same, worse, measuring, too little data): di cuántos hay de cada uno; si hay 'worse', nómbralos, pero no recomiendes revertir con menos de 6 semanas desde el cambio. Si googleUpdates trae alguna actualización (anunciada, en curso o terminada hace menos de 7 días), dilo con su nombre, aclara que no se puede separar su efecto del nuestro y no recomiendes revertir nada. Si googleUpdates es null, di que no se pudo comprobar. Si un post subió, menciónalo como lo que funciona.
 ${c.cfg?.segments ? 'Incluye una línea sobre audienceSegments: qué parte de las impresiones viene de eventos/bodas (cliente ideal) frente a etiquetas/volumen, según el brief.' : ''}
-aiTraffic viene de Clarity: visitas desde asistentes de IA y clics de WhatsApp (aproximados). Dedícale una línea y menciona a qué páginas llegan; si es null, no hay medición para este sitio.
+aiTraffic viene de Clarity: visitas desde asistentes de IA y clics de WhatsApp (aproximados). Dedícale una línea y menciona a qué páginas llegan; si es null, no hay medición para este sitio. Si trae forms, son formularios enviados (contactos reales): dilos aparte de los clics de WhatsApp.
 ${audience(c)}
 
 ${JSON.stringify({ ...s, googleUpdates })}`,

@@ -13,7 +13,7 @@ import { postEffects, effectsSummary, type Effect } from './effects.ts';
 import { TARGET, type Segment } from './audience.ts';
 import type { Site } from '../db.ts';
 import { listJobs } from './jobs.ts';
-import { aiSummary } from './ai.ts';
+import { aiSummary, formCount } from './ai.ts';
 import { sellingPages } from './selling.ts';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -114,9 +114,11 @@ export function fleetPage(db: DatabaseSync, msg?: { error?: string; ok?: string 
 
 export const aiSection = (db: DatabaseSync, siteId: number, measured: boolean): Html => {
   if (!measured) return h`<h2>AI visits and WhatsApp clicks</h2><p class="muted small">Not measured: this site has no Clarity project.</p>`;
-  const rows = db.prepare('SELECT date, sessions, ai_sessions, leads, ai_leads FROM ai_traffic WHERE site_id = ? AND days = 7 ORDER BY date DESC LIMIT 8').all(siteId) as { date: string; sessions: number; ai_sessions: number; leads: number | null; ai_leads: number | null }[];
+  const site = db.prepare('SELECT url FROM sites WHERE id = ?').get(siteId) as Site | undefined;
+  const formsSince = site ? cfgOf(site)?.clarity?.formsSince : undefined;
+  const rows = db.prepare('SELECT date, sessions, ai_sessions, leads, ai_leads, data_json FROM ai_traffic WHERE site_id = ? AND days = 7 ORDER BY date DESC LIMIT 8').all(siteId) as { date: string; sessions: number; ai_sessions: number; leads: number | null; ai_leads: number | null; data_json: string }[];
   const pages = Object.entries(aiSummary(db, siteId)?.topChatGptPages ?? {});
-  return h`<h2>AI visits and WhatsApp clicks</h2><div class="card" style="overflow-x:auto">${rows.length ? h`<table><thead><tr><th>Date</th><th>Visits</th><th>From AI</th><th>WhatsApp clicks</th><th>From ChatGPT</th></tr></thead><tbody>${rows.map((r) => h`<tr><td>${r.date}</td><td>${r.sessions}</td><td>${r.ai_sessions}</td><td>${r.leads ?? '–'}</td><td>${r.ai_leads ?? '–'}</td></tr>`)}</tbody></table>` : h`<p class="muted small">No snapshots yet.</p>`}
+  return h`<h2>AI visits and WhatsApp clicks</h2><div class="card" style="overflow-x:auto">${rows.length ? h`<table><thead><tr><th>Date</th><th>Visits</th><th>From AI</th><th>WhatsApp clicks</th>${formsSince ? h`<th>Forms sent</th>` : ''}<th>From ChatGPT</th></tr></thead><tbody>${rows.map((r) => h`<tr><td>${r.date}</td><td>${r.sessions}</td><td>${r.ai_sessions}</td><td>${r.leads ?? '–'}</td>${formsSince ? h`<td>${formCount(r.data_json, r.date, formsSince) ?? '–'}</td>` : ''}<td>${r.ai_leads ?? '–'}</td></tr>`)}</tbody></table>` : h`<p class="muted small">No snapshots yet.</p>`}
     <p class="muted small">WhatsApp clicks are approximate: a visit that used two buttons counts twice.</p><h3>Where ChatGPT visitors land (30 days)</h3>${pages.length ? h`<ul>${pages.map(([page, n]) => h`<li>${page}: ${n}</li>`)}</ul>` : h`<p class="muted small">No pages recorded yet.</p>`}</div>`;
 };
 
@@ -139,7 +141,8 @@ export function siteAgentSections(db: DatabaseSync, site: Site, showAll = false,
   const writeCell = (t: any): Html => writing.has(t.id) ? chip('info', 'Writing…')
     : canWrite ? h`<form method="post" action="/agents/write-topic" style="margin:0"><input type="hidden" name="site" value="${id}"><input type="hidden" name="topic" value="${t.id}"><button class="btn link" title="The writer drafts this post now. You still approve it before anything goes live.">Write now</button></form>`
     : h`<span class="muted small" title="${cfg.pendingNote ?? ''}">Writer off</span>`;
-  const traffic = db.prepare('SELECT ai_sessions, leads FROM ai_traffic WHERE site_id = ? AND days = 7 ORDER BY date DESC LIMIT 1').get(id) as { ai_sessions: number; leads: number | null } | undefined;
+  const traffic = db.prepare('SELECT date, ai_sessions, leads, data_json FROM ai_traffic WHERE site_id = ? AND days = 7 ORDER BY date DESC LIMIT 1').get(id) as { date: string; ai_sessions: number; leads: number | null; data_json: string } | undefined;
+  const forms = traffic ? formCount(traffic.data_json, traffic.date, cfg.clarity?.formsSince) : null;
   const issues = (db.prepare("SELECT COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity != 'info'").get(id) as { n: number }).n;
   const agentRow = (a: string) => {
     const last = db.prepare('SELECT * FROM agent_runs WHERE agent = ? AND site_id = ? ORDER BY id DESC LIMIT 1').get(a, id) as any;
@@ -157,7 +160,7 @@ export function siteAgentSections(db: DatabaseSync, site: Site, showAll = false,
     ${questions.map((q) => h`<div class="card"><b>${q.topic_title}</b><p>${q.question}</p><form method="post" action="/agents/question"><input type="hidden" name="site" value="${id}"><input type="hidden" name="id" value="${q.id}"><textarea aria-label="Answer: ${q.question}" name="answer" maxlength="1000"></textarea><div><button class="btn primary" name="action" value="answer">Save answer</button> <button class="btn" name="action" value="drop">No answer, drop it</button></div></form></div>`)}
     <p><a href="/approve">See all approvals →</a></p><h2>Waiting for you${pending.length ? ` (${pending.length})` : ''}</h2>
     ${pending.length ? pending.map((a) => approvalCard(db, a)) : h`<div class="card empty">Nothing to approve.</div>`}
-<p><a href="?tab=ai">AI visits and WhatsApp clicks</a>: ${traffic ? `${traffic.ai_sessions} AI visits · ${traffic.leads ?? '–'} WhatsApp clicks (7 days)` : 'No traffic snapshot yet'}.</p>${effectsSection(db, id)}${sellingSection(db, site, showAll, cfg.short)}`,
+<p><a href="?tab=ai">AI visits and WhatsApp clicks</a>: ${traffic ? `${traffic.ai_sessions} AI visits · ${traffic.leads ?? '–'} WhatsApp clicks (7 days)${forms !== null ? ` · ${forms} forms sent` : ''}` : 'No traffic snapshot yet'}.</p>${effectsSection(db, id)}${sellingSection(db, site, showAll, cfg.short)}`,
     settings: h`<h2>Agents</h2>    ${cfg.pendingNote ? h`<div class="banner info">${cfg.pendingNote}</div>` : ''}
     <div class="card" style="overflow-x:auto"><table><thead><tr><th>Agent</th><th>Last run</th><th>Status</th><th>Autonomy</th><th></th></tr></thead><tbody>
       ${ALL_AGENTS.filter((a) => capable(site, a)).map(agentRow)}</tbody></table></div>

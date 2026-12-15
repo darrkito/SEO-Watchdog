@@ -10,7 +10,7 @@ export type AgentSite = {
   short: string;         // dashboard page: /agents/<short>
   label: string;         // heading on the dashboard
   capabilities: string[]; // agents this site runs (the rest are shown as waiting, with `pendingNote`)
-  clarity?: { project: string; leads?: boolean };
+  clarity?: { project: string; leads?: boolean; formsSince?: string };
   pendingNote?: string;
   neverWrite?: string[];
   seedKeywords?: string[]; // curated topic-research seeds, searched before the top GSC queries (which are usually already written)
@@ -250,7 +250,7 @@ AGENT_SITES['dizaynseo.com'] = {
   ],
   guideFiles: [],
   factFiles: ['_src/config.py'],
-  clarity: { project: 'zppgj9zm66', leads: true }, short: 'dizaynseo', label: 'Dizayn SEO (dizaynseo.com)', capabilities: ['ai', 'crawl', 'collect', 'analyst', 'researcher', 'writer', 'improver', 'fixer'], lang: 'en', segments: false, listPosts: staticPosts, postFiles: () => ['_src/posts.py', '_src/posts_funnel.py', '_src/posts_agent.py'],
+  clarity: { project: 'zppgj9zm66', leads: true, formsSince: '2026-12-15' }, short: 'dizaynseo', label: 'Dizayn SEO (dizaynseo.com)', capabilities: ['ai', 'crawl', 'collect', 'analyst', 'researcher', 'writer', 'improver', 'fixer'], lang: 'en', segments: false, listPosts: staticPosts, postFiles: () => ['_src/posts.py', '_src/posts_funnel.py', '_src/posts_agent.py'],
   twin: { file: '_src/posts_es.py', key: 'en' },
   pendingNote: "Posts are written into _src/posts_agent.py (or the post's own file when improving) and the generated files are rebuilt by dizayn/prep.py, a stand-in for the partner's missing generator that is checked against the committed output.",
   repo: '/home/darrkito/dizaynseo', worktree: '/home/darrkito/dizaynseo-agent-wt', remote: 'origin', liveBase: 'https://www.dizaynseo.com', deployCmd: ['/home/darrkito/deploy-dizaynseo.sh'], deployTokenEnv: 'DIZAYNSEO_VERCEL_TOKEN', liveTimeoutMin: 20,

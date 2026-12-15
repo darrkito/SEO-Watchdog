@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { parseGsc, parseBing, checkReport } from '../scripts/ai-report-parse.mjs';
 import { sellingPages } from '../src/agents/selling.ts';
+import { aiSection } from '../src/agents/page.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { panel, pairs, block } from '../scripts/clarity-parse.mjs';
-import { aiAgent, aiSummary, clarityRow } from '../src/agents/ai.ts';
+import { aiAgent, aiSummary, clarityRow, formCount } from '../src/agents/ai.ts';
 
 test('Clarity text parsing reads panels and referrer pairs', () => {
   const text = 'Sessions\n1,234\n12 bot sessions excluded\nSessions with new users\n42.5%\nPages per session\n1.8\nSmart events\nwa_click\n23 sessions\ncontact_wa\n3 sessions\nFunnels\nSort by: Most popular\n/blog/one\n1,002\n/\n42\nJavaScript errors';
@@ -19,6 +20,42 @@ const window = { all: { sessions: 100, events: { wa_click: 4, wa_click_footer: 2
 test('clarityRow excludes previews and counts WhatsApp events only for lead sites', () => {
   assert.deepEqual(clarityRow(window, true), { sessions: 88, ai_sessions: 30, leads: 9, ai_leads: 3, data_json: JSON.stringify(window) });
   assert.deepEqual(clarityRow({ ...window, channels: {} }, false), { sessions: 88, ai_sessions: 25, leads: null, ai_leads: null, data_json: JSON.stringify({ ...window, channels: {} }) });
+});
+test('formCount respects the measurement date and handles missing or unreadable data', () => {
+  const data = JSON.stringify({ all: { events: { form_lead: 3 } } });
+  assert.equal(formCount(data, '2026-12-15'), null);
+  assert.equal(formCount(data, '2026-12-14', '2026-12-15'), null);
+  assert.equal(formCount(JSON.stringify({ all: { events: {} } }), '2026-12-15', '2026-12-15'), 0);
+  assert.equal(formCount(data, '2026-12-15', '2026-12-15'), 3);
+  assert.equal(formCount('{', '2026-12-15', '2026-12-15'), null);
+});
+test('aiSummary includes forms only for measured snapshots', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE ai_traffic (site_id INTEGER, date TEXT, days INTEGER, sessions INTEGER, ai_sessions INTEGER, leads INTEGER, ai_leads INTEGER, data_json TEXT); CREATE TABLE ai_reports (site_id INTEGER, source TEXT, date TEXT, clicks INTEGER, impressions INTEGER, ctr REAL, citations INTEGER, data_json TEXT)');
+    const put = db.prepare('INSERT INTO ai_traffic VALUES (1, ?, ?, 100, 30, 9, 3, ?)');
+    const data = JSON.stringify({ ...window, all: { ...window.all, events: { ...window.all.events, form_lead: 3 } } });
+    put.run('2026-12-16', 7, data); put.run('2026-12-14', 7, data); put.run('2026-12-16', 30, data);
+    const measured = aiSummary(db, 1, '2026-12-15')!;
+    assert.equal(measured.latest7?.forms, 3); assert.equal(measured.latest30?.forms, 3);
+    assert.equal('forms' in measured.previous7!, false);
+    const unmeasured = aiSummary(db, 1)!;
+    for (const row of [unmeasured.latest7, unmeasured.previous7, unmeasured.latest30]) assert.equal('forms' in row!, false);
+    assert.equal(measured.latest7?.leads, 9);
+  } finally { db.close(); }
+});
+test('AI visits table shows forms only for configured sites', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE sites (id INTEGER, url TEXT); CREATE TABLE ai_traffic (site_id INTEGER, date TEXT, days INTEGER, sessions INTEGER, ai_sessions INTEGER, leads INTEGER, ai_leads INTEGER, data_json TEXT); CREATE TABLE ai_reports (site_id INTEGER, source TEXT, date TEXT, clicks INTEGER, impressions INTEGER, ctr REAL, citations INTEGER, data_json TEXT); INSERT INTO sites VALUES (1, 'https://www.dizaynseo.com'), (2, 'https://luvory.com.mx');`);
+    const put = db.prepare('INSERT INTO ai_traffic VALUES (?, ?, 7, 100, 30, 9, 3, ?)');
+    const data = JSON.stringify({ ...window, all: { ...window.all, events: { form_lead: 3 } } });
+    put.run(1, '2026-12-15', data); put.run(1, '2026-12-14', data); put.run(2, '2026-12-15', data);
+    const html = aiSection(db, 1, true).__html;
+    assert.match(html, /<th>WhatsApp clicks<\/th><th>Forms sent<\/th>/);
+    assert.match(html, /<td>9<\/td><td>3<\/td>/); assert.match(html, /<td>9<\/td><td>–<\/td>/);
+    assert.doesNotMatch(aiSection(db, 2, true).__html, /Forms sent/);
+  } finally { db.close(); }
 });
 test('AI agent stores both windows, alerts on login failure and on a substantial drop', async () => {
   const db = new DatabaseSync(':memory:');

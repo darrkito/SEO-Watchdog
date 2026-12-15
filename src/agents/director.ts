@@ -71,7 +71,7 @@ export const directorAgent: AgentFn = async (c) => {
   }
   return out.join('; ');
 };
-export function scorecard(db: DatabaseSync, siteId: number) {
+export function scorecard(db: DatabaseSync, siteId: number, formsSince?: string) {
   const experts: Record<string, { open: number; done: number; failed: number; better: number; same: number; worse: number }> = {};
   for (const r of db.prepare("SELECT expert, SUM(status = 'open') open, SUM(status = 'done' AND updated_at >= datetime('now','-7 days')) done, SUM(status = 'failed' AND updated_at >= datetime('now','-7 days')) failed, SUM(outcome = 'better') better, SUM(outcome = 'same') same, SUM(outcome = 'worse') worse FROM opportunities WHERE site_id = ? GROUP BY expert").all(siteId) as any[]) {
     experts[r.expert] = { open: r.open, done: r.done, failed: r.failed, better: r.better ?? 0, same: r.same ?? 0, worse: r.worse ?? 0 };
@@ -81,7 +81,7 @@ export function scorecard(db: DatabaseSync, siteId: number) {
   for (const r of db.prepare("SELECT agent, SUM(tokens_in + tokens_out) n FROM agent_runs WHERE site_id = ? AND started_at >= datetime('now','-7 days') GROUP BY agent").all(siteId) as any[]) tokens[r.agent] = r.n;
   let search = null, ai = null, effects = null;
   try { search = weeklySummary(db, siteId).totals; } catch {}
-  try { ai = aiSummary(db, siteId); } catch {}
+  try { ai = aiSummary(db, siteId, formsSince); } catch {}
   try { effects = effectsSummary(postEffects(db, siteId)).counts; } catch {}
   let top3: { targets: number; inTop3: number; inTop10: number } | null = null;
   try { const yours = positions(db, siteId)?.yours; if (yours) top3 = { targets: yours.length, inTop3: yours.filter(r => r.now.position != null && r.now.position <= 3).length, inTop10: yours.filter(r => r.now.position != null && r.now.position <= 10).length }; } catch {}
@@ -94,13 +94,14 @@ export function scorecard(db: DatabaseSync, siteId: number) {
   return { experts, gate, tokens, search, ai, answers, effects, ownerTodo, ownerTasks, teamSolved, waitingTriage, visitsMeasuredSince, top3 };
 }
 export const boardAgent: AgentFn = async (c) => {
-  const day = mxNow().date, data = scorecard(c.db, c.site.id);
+  const day = mxNow().date, data = scorecard(c.db, c.site.id, c.cfg?.clarity?.formsSince);
   const text = await ask(c, { role: 'director', cwd: tmpdir(), tools: [], maxTurns: 2, timeoutMs: 600_000, prompt: `Eres el Director de la agencia que lleva ${c.site.url}. Escribe en español la junta semanal para el dueño, máximo 350 palabras, sin markdown pesado:
 1) KPIs de la semana (clics no-marca, posiciones, visitas desde IA, preguntas de IA donde nos nombran) con números de abajo.
 2) Por experto: qué hizo, qué resultado medido tiene (better/same/worse), y tu decisión: mantener, dar más trabajo o corregir. Nombres de expertos: ${JSON.stringify(EXPERTS)}.
 3) Puerta de calidad: cuántos cambios revisaste, cuántos pasaron, puntaje medio; si rechazas casi todo, di qué tiene que mejorar el equipo.
 4) Las 5 prioridades de la próxima semana, concretas.
 5) Lo que necesitas del dueño: SOLO lo que está en ownerTasks (máx 3, con su owner_ask). No le pidas revisar listas, accesos ni datos que no estén ahí. Si ownerTasks está vacío, escribe "Nada esta semana".
+Si trae forms, son formularios enviados (contactos reales): dilos aparte de los clics de WhatsApp.
 Si visitsMeasuredSince es reciente (menos de 30 días), un número bajo de visitas no significa que la medición esté rota.
 Usa solo estos datos; si no alcanzan para concluir, dilo.
 ${audience(c)}
