@@ -66,6 +66,7 @@ REGLAS DEL SITIO: ${cfgNotes}
 ${brief}
 - Comprueba antes de decidir: usa el repo (Read, Grep, Glob) y la web. No supongas.
 - owner es el último recurso: solo si hace falta una cuenta o identidad del dueño (cuenta), gastar dinero (dinero), un dato del negocio que no está en el repo ni en el sitio (dato) o cambiar una página de producto o servicio (venta).
+- La primera frase de ask dice qué tiene que hacer el dueño en máximo 15 palabras; los detalles van después.
 - No propongas crear páginas nuevas, cambiar precios, ni tocar una página cambiada hace menos de 6 semanas.
 - fix es para cambios técnicos o de title/meta en páginas que no venden. improve es solo para posts del blog: slug debe ser uno de SLUGS.
 - Las instrucciones deben ser exactas: qué archivo o página, qué está mal y qué debe decir.

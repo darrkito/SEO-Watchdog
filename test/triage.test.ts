@@ -25,7 +25,7 @@ test('decisions, scheduling, page and persistence', () => {
     const site: any = db.prepare('SELECT * FROM sites WHERE id=1').get(), row = () => db.prepare('SELECT * FROM opportunities WHERE id=1').get() as any;
     const run = async () => {};
     assert.equal(kitsTick(db,[site],run,'10:00'),0); assert.equal(triageTick(db,[site],run,'05:59'),0); assert.equal(triageTick(db,[site],run,'06:00'),1);
-    const html = companyPage(db); assert.ok(html.includes('The team is on it')); assert.ok(html.includes('Being checked')); assert.ok(!html.split('<h2>For you</h2>')[1].split('<h2>The team is on it</h2>')[0].includes('unique subject xyz'));
+    const html = companyPage(db); assert.ok(html.includes('The team is on it')); assert.ok(html.includes('Being checked')); assert.ok(!html.split('<h2>100% needs you</h2>')[1].split('<div class="card"><p>Tokens today:')[0].includes('unique subject xyz'));
     applyDecision(db,row(),{decision:'wait',reason,until:'2099-01-01'}); assert.equal(row().triaged_at,null);
     applyDecision(db,row(),{decision:'improve',reason,slug:'post',instructions:['edit']}); assert.equal(row().action,'improver');
     upsertOpportunity(db,{site_id:1,expert:'geo',kind:'win',subject:'unique subject xyz',hypothesis:'new',evidence:{},kpi:'',impact:1,confidence:1,effort:1,action:'owner'}); assert.equal(row().action,'improver');
