@@ -18,7 +18,7 @@ export const sitePriority = (site: { url: string }): number => { const h = hostO
 export const oppScore = (o: { impact: number; confidence: number; effort: number }) => (o.impact * o.confidence) / Math.max(1, o.effort);
 
 export function upsertOpportunity(db: DatabaseSync, o: Opp): 'inserted' | 'updated' | 'reopened' | 'skipped' {
-  const existing = db.prepare("SELECT status, updated_at <= datetime('now','-28 days') old FROM opportunities WHERE site_id = ? AND kind = ? AND subject = ?").get(o.site_id, o.kind, o.subject) as any;
+  const existing = db.prepare("SELECT status, triaged_at, updated_at <= datetime('now','-28 days') old FROM opportunities WHERE site_id = ? AND kind = ? AND subject = ?").get(o.site_id, o.kind, o.subject) as any;
   const values = [o.hypothesis, JSON.stringify(o.evidence), o.kpi, o.impact, o.confidence, o.effort, o.action, o.action_args ? JSON.stringify(o.action_args) : null];
   if (!existing) {
     db.prepare('INSERT INTO opportunities (site_id, expert, kind, subject, hypothesis, evidence_json, kpi, impact, confidence, effort, action, action_args) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(o.site_id, o.expert, o.kind, o.subject, ...values);
@@ -26,7 +26,8 @@ export function upsertOpportunity(db: DatabaseSync, o: Opp): 'inserted' | 'updat
   }
   const reopen = ['done', 'failed'].includes(existing.status) && existing.old;
   if (existing.status !== 'open' && !reopen) return 'skipped';
-  db.prepare(`UPDATE opportunities SET hypothesis = ?, evidence_json = ?, kpi = ?, impact = ?, confidence = ?, effort = ?, action = ?, action_args = ?, updated_at = datetime('now')${reopen ? ", status = 'open', result = NULL, outcome = NULL, measure_at = NULL, attempts = 0, snooze_until = NULL" : ''} WHERE site_id = ? AND kind = ? AND subject = ?`).run(...values, o.site_id, o.kind, o.subject);
+  if (!reopen && existing.triaged_at) { db.prepare("UPDATE opportunities SET hypothesis = ?, evidence_json = ?, kpi = ?, impact = ?, confidence = ?, effort = ?, updated_at = datetime('now') WHERE site_id = ? AND kind = ? AND subject = ?").run(...values.slice(0, 6), o.site_id, o.kind, o.subject); return 'updated'; }
+  db.prepare(`UPDATE opportunities SET hypothesis = ?, evidence_json = ?, kpi = ?, impact = ?, confidence = ?, effort = ?, action = ?, action_args = ?, updated_at = datetime('now')${reopen ? ", status = 'open', result = NULL, outcome = NULL, measure_at = NULL, attempts = 0, snooze_until = NULL, triaged_at = NULL, kit = NULL, owner_needs = NULL, owner_ask = NULL" : ''} WHERE site_id = ? AND kind = ? AND subject = ?`).run(...values, o.site_id, o.kind, o.subject);
   return reopen ? 'reopened' : 'updated';
 }
 
@@ -71,7 +72,7 @@ export function detect(db: DatabaseSync, site: Site, deps = { blogScores, positi
     if (capable(site, 'fixer')) { const { n } = db.prepare("SELECT COUNT(*) n FROM findings WHERE site_id = ? AND status = 'open' AND severity IN ('warn','critical')").get(site.id) as { n: number }; if (n >= 1) add({ expert: 'tecnico', kind: 'findings', subject: 'open-findings', hypothesis: 'Hay problemas técnicos abiertos que el fixer puede corregir.', evidence: { open: n }, kpi: 'findings', impact: 3, confidence: 4, effort: 2, action: 'fixer' }); }
   } catch {}
   try {
-    if (capable(site, 'writer')) for (const r of db.prepare("SELECT id, slug, query, score FROM topics WHERE site_id = ? AND status = 'new' AND score >= ? ORDER BY score DESC, id LIMIT 3").all(site.id, minTopicScore()) as any[]) add({ expert: 'contenido', kind: 'new_post', subject: r.slug, hypothesis: 'Tema con demanda medida que aún no cubrimos.', evidence: { query: r.query, score: r.score }, kpi: 'clicks', impact: r.score >= 9 ? 4 : 3, confidence: 3, effort: 3, action: 'writer', action_args: { topicId: r.id } });
+    if (capable(site, 'writer')) for (const r of db.prepare("SELECT id, slug, query, score FROM topics WHERE site_id = ? AND status = 'new' AND score >= ? AND NOT EXISTS (SELECT 1 FROM opportunities o WHERE o.site_id = topics.site_id AND o.kind = 'new_post' AND o.subject = topics.slug AND o.snooze_until > datetime('now')) ORDER BY score DESC, id LIMIT 3").all(site.id, minTopicScore()) as any[]) add({ expert: 'contenido', kind: 'new_post', subject: r.slug, hypothesis: 'Tema con demanda medida que aún no cubrimos.', evidence: { query: r.query, score: r.score }, kpi: 'clicks', impact: r.score >= 9 ? 4 : 3, confidence: 3, effort: 3, action: 'writer', action_args: { topicId: r.id } });
   } catch {}
   try {
     const rows = db.prepare('SELECT question, named, cited_json, recommended_json FROM ai_answers WHERE site_id = ? ORDER BY checked_at DESC').all(site.id) as any[];
@@ -156,9 +157,13 @@ export async function dispatchTick(db: DatabaseSync, deps = { run: runAgent, now
     const run = db.prepare('SELECT status, output, error FROM agent_runs WHERE agent = ? AND site_id = ? AND started_at >= ? ORDER BY id DESC LIMIT 1').get(o.action, site.id, since) as any;
     let status: string;
     if (run?.status === 'ok' && (run.output ?? '').startsWith('skipped')) {
-      status = 'open'; const until = run.output.match(/until (\d{4}-\d{2}-\d{2})/)?.[1];
+      lastAt = 0; status = 'open'; const until = run.output.match(/until (\d{4}-\d{2}-\d{2})/)?.[1];
       db.prepare("UPDATE opportunities SET status = 'open', result = ?, snooze_until = COALESCE(?, datetime('now','+7 days')), updated_at = datetime('now') WHERE id = ?").run(run.output.slice(0, 500), until ?? null, o.id);
+    } else if (run?.status === 'ok' && o.action === 'fixer' && o.triaged_at && /^(no changes|those findings are no longer open)/i.test(run.output ?? '')) {
+      status = o.attempts >= 2 ? 'failed' : 'open';
+      db.prepare("UPDATE opportunities SET status = ?, attempts = attempts + 1, action = CASE WHEN ? = 'open' THEN 'owner' ELSE action END, triaged_at = CASE WHEN ? = 'open' THEN NULL ELSE triaged_at END, result = ?, updated_at = datetime('now') WHERE id = ?").run(status, status, status, (run.output ?? '').slice(0, 500), o.id);
     } else if (run?.status === 'ok') {
+      if (o.action === 'fixer' && o.kind !== 'findings') db.prepare("UPDATE findings SET status = 'resolved', resolved_at = datetime('now') WHERE site_id = ? AND ref = ?").run(site.id, 'opp:' + o.id);
       status = 'done'; const measure = ['improver', 'writer'].includes(o.action) && !(run.output ?? '').startsWith('skipped');
       db.prepare(`UPDATE opportunities SET status = 'done', result = ?, measure_at = ${measure ? "datetime('now','+28 days')" : 'NULL'}, updated_at = datetime('now') WHERE id = ?`).run((run.output ?? '').slice(0, 500), o.id);
     } else if (!run || run.status === 'limited') { status = 'open'; db.prepare("UPDATE opportunities SET status = 'open', updated_at = datetime('now') WHERE id = ?").run(o.id); }

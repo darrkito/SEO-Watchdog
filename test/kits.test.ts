@@ -21,6 +21,7 @@ test('kitsTick schedules pending kits and respects time and recent runs; company
   const dir = mkdtempSync(join(tmpdir(), 'kits-')), db = openDb(join(dir, 'db'));
   try {
     db.exec("INSERT INTO sites (id,url) VALUES (1,'https://example.com'); INSERT INTO opportunities (site_id,expert,kind,subject,hypothesis,evidence_json,impact,confidence,effort,action) VALUES (1,'geo','reviews_gap','Reviews','Ask','{}',3,3,1,'owner')");
+    db.exec("UPDATE opportunities SET triaged_at = datetime('now')");
     const site = db.prepare('SELECT * FROM sites WHERE id = 1').get() as Site;
     const calls: string[] = []; const run = async (_db: typeof db, agent: string) => { calls.push(agent); };
     assert.equal(kitsTick(db, [site], run, '10:00'), 1); assert.deepEqual(calls, ['kits']);

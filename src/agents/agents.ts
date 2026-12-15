@@ -458,6 +458,12 @@ const factQuestion = (c: Ctx, topic: Draftable, meta: any) => {
 const metaOf = (text: string, hybrid = false): any => { try { const j = extractJson<any>(text); return (hybrid ? j?.meta : j) ?? {}; } catch { return null; } };
 class NeedsFact extends Error { meta: any; constructor(meta: any) { super('needs fact'); this.meta = meta; } }
 
+export async function firstUnmeasured<T>(topics: T[], draft: (topic: T) => Promise<string>): Promise<string> {
+  let result = '';
+  for (const topic of topics) { result = await draft(topic); if (!/^skipped: .*measuring until/.test(result)) return result; }
+  return result;
+}
+
 export const writerAgent: AgentFn = async (c) => {
   if (!c.cfg) throw new Error('no agent config for this site');
   if (c.args?.topicId != null) { // "Write now" on one topic of the backlog: no weekly cap, the owner asked for exactly this one
@@ -469,9 +475,9 @@ export const writerAgent: AgentFn = async (c) => {
   }
   const pending = c.db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'pending'").get(c.site.id) as { n: number };
   if (pending.n >= 2) return `skipped: ${pending.n} drafts already waiting for approval`;
-  const topic = c.db.prepare(`SELECT * FROM topics WHERE site_id = ? AND status = 'new' AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.site_id = topics.site_id AND q.slug = CASE WHEN topics.action LIKE 'merge:%' THEN substr(topics.action, 7) ELSE topics.slug END AND q.status IN ('open','dismissed')) ORDER BY ${TOPIC_ORDER} DESC, id LIMIT 1`).get(c.site.id) as Draftable | undefined;
-  if (!topic) return 'skipped: no topics in the backlog (the researcher runs Sundays)';
-  return draftTopic(c, topic, topic.action?.startsWith('merge:') ? mxNow().date : nextPublishDate());
+  const topics = c.db.prepare(`SELECT * FROM topics WHERE site_id = ? AND status = 'new' AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.site_id = topics.site_id AND q.slug = CASE WHEN topics.action LIKE 'merge:%' THEN substr(topics.action, 7) ELSE topics.slug END AND q.status IN ('open','dismissed')) ORDER BY ${TOPIC_ORDER} DESC, id LIMIT 10`).all(c.site.id) as Draftable[];
+  if (!topics.length) return 'skipped: no topics in the backlog (the researcher runs Sundays)';
+  return firstUnmeasured(topics, topic => draftTopic(c, topic, topic.action?.startsWith('merge:') ? mxNow().date : nextPublishDate()));
 };
 
 /** One click on a low-scoring post: the writer reworks that post, driven by the measured reasons for its score. */

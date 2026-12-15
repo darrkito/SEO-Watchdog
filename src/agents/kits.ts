@@ -24,6 +24,8 @@ SITIO: ${site.url}
 TAREA: ${o.kind} · ${o.subject}
 POR QUÉ: ${o.hypothesis}
 EVIDENCIA: ${o.evidence_json}
+${o.owner_ask ? `QUÉ SE NECESITA DEL DUEÑO: ${o.owner_ask}` : ''}
+${o.result ? `LO QUE YA COMPROBÓ EL EQUIPO: ${o.result}` : ''}
 QUÉ ENTREGAR: ${KIT_GUIDE[o.kind]}
 ${brief}
 Responde SOLO JSON {"steps":["..."],"texts":[{"label":"...","text":"..."}]}, máximo 8 pasos (cada uno de hasta 40 palabras) y máximo 6 textos.`;
@@ -35,7 +37,7 @@ export function parseKit(text: string): { steps: string[]; texts: { label: strin
   return steps.length || texts.length ? { steps, texts } : null;
 }
 const placeholders = KIT_KINDS.map(() => '?').join(',');
-const pending = `site_id = ? AND status = 'open' AND action = 'owner' AND kit IS NULL AND kind IN (${placeholders})`;
+const pending = `site_id = ? AND status = 'open' AND action = 'owner' AND kit IS NULL AND triaged_at IS NOT NULL AND kind IN (${placeholders})`;
 export async function kitsAgent(c: Parameters<AgentFn>[0]): Promise<string> {
   const rows = (c.db.prepare(`SELECT * FROM opportunities WHERE ${pending}`).all(c.site.id, ...KIT_KINDS) as any[]).sort((a, b) => oppScore(b) - oppScore(a)).slice(0, 4);
   if (!rows.length) return 'nothing to prepare';

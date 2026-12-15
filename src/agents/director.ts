@@ -10,6 +10,7 @@ import { postEffects, effectsSummary } from './effects.ts';
 import { EXPERTS, hostOf, todayTokens, dailyBudget } from './company.ts';
 import { extractJson } from './runner.ts';
 import { explorerAgent, authorityAgent } from './explorer.ts';
+import { triageAgent } from './triage.ts';
 import { kitsAgent } from './kits.ts';
 
 export const RUBRIC = readFileSync(new URL('./templates/director.md', import.meta.url), 'utf8');
@@ -44,11 +45,13 @@ export function applyVerdict(db: DatabaseSync, approvalId: number, v: Verdict): 
   const duplicate = /canibali|cannibali/i.test(v.issues.join(' '));
   const topicId = typeof p.topicId === 'number' ? p.topicId : null;
   const tries = (db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND json_extract(payload_json,'$.director.verdict') = 'reject' AND created_at >= datetime('now','-30 days') AND ((? IS NOT NULL AND json_extract(payload_json,'$.topicId') = ?) OR (? IS NULL AND json_extract(payload_json,'$.slug') IS ?))").get(a.site_id, topicId, topicId, topicId, p.slug ?? null) as { n: number }).n;
-  const retry = !duplicate && tries < 2 && v.issues.length > 0;
+  const fixOpp = a.kind === 'fix' ? db.prepare("SELECT id, attempts FROM opportunities WHERE site_id = ? AND result LIKE ?").get(a.site_id, `fix batch approval #${approvalId}:%`) as any : null;
+  const retry = !duplicate && (a.kind === 'fix' ? !!fixOpp && fixOpp.attempts < 1 : tries < 2) && v.issues.length > 0;
   if (topicId !== null) db.prepare('UPDATE topics SET status = ? WHERE id = ? AND site_id = ?').run(retry ? 'new' : 'rejected', topicId, a.site_id);
   const pattern = a.kind === 'fix' ? `fix batch approval #${approvalId}:%` : `draft #${approvalId} %`;
   if (retry) db.prepare("UPDATE opportunities SET status = 'open', attempts = attempts + 1, measure_at = NULL, snooze_until = NULL, result = ?, updated_at = datetime('now') WHERE site_id = ? AND result LIKE ?").run(note.slice(0, 500), a.site_id, pattern);
-  else db.prepare("UPDATE opportunities SET status = ?, measure_at = NULL, result = ?, updated_at = datetime('now') WHERE site_id = ? AND result LIKE ?").run(duplicate ? 'dismissed' : 'failed', note.slice(0, 500), a.site_id, pattern);
+  if (retry && fixOpp) db.prepare("UPDATE findings SET status = 'open', resolved_at = NULL WHERE site_id = ? AND ref = ?").run(a.site_id, 'opp:' + fixOpp.id);
+  if (!retry) db.prepare("UPDATE opportunities SET status = ?, measure_at = NULL, result = ?, updated_at = datetime('now') WHERE site_id = ? AND result LIKE ?").run(duplicate ? 'dismissed' : 'failed', note.slice(0, 500), a.site_id, pattern);
   return retry ? 'retry' : 'rejected';
 }
 export const directorAgent: AgentFn = async (c) => {
@@ -83,8 +86,12 @@ export function scorecard(db: DatabaseSync, siteId: number) {
   let top3: { targets: number; inTop3: number; inTop10: number } | null = null;
   try { const yours = positions(db, siteId)?.yours; if (yours) top3 = { targets: yours.length, inTop3: yours.filter(r => r.now.position != null && r.now.position <= 3).length, inTop10: yours.filter(r => r.now.position != null && r.now.position <= 10).length }; } catch {}
   const answers = db.prepare("SELECT COUNT(*) questions, COALESCE(SUM(named = 1),0) named FROM ai_answers a WHERE site_id = ? AND rowid = (SELECT rowid FROM ai_answers b WHERE b.site_id = a.site_id AND b.question = a.question ORDER BY checked_at DESC, rowid DESC LIMIT 1)").get(siteId);
-  const ownerTodo = (db.prepare("SELECT COUNT(*) n FROM opportunities WHERE site_id = ? AND status = 'open' AND action = 'owner'").get(siteId) as { n: number }).n;
-  return { experts, gate, tokens, search, ai, answers, effects, ownerTodo, top3 };
+  const ownerTodo = (db.prepare("SELECT COUNT(*) n FROM opportunities WHERE site_id = ? AND status = 'open' AND action = 'owner' AND triaged_at IS NOT NULL").get(siteId) as { n: number }).n;
+  const ownerTasks = db.prepare("SELECT subject, kind, owner_needs, owner_ask FROM opportunities WHERE site_id = ? AND status = 'open' AND action = 'owner' AND triaged_at IS NOT NULL LIMIT 10").all(siteId);
+  const teamSolved = (db.prepare("SELECT COUNT(*) n FROM opportunities WHERE site_id = ? AND triaged_at >= datetime('now','-7 days') AND (status = 'dismissed' OR action != 'owner')").get(siteId) as any).n;
+  const waitingTriage = (db.prepare("SELECT COUNT(*) n FROM opportunities WHERE site_id = ? AND status = 'open' AND action = 'owner' AND triaged_at IS NULL").get(siteId) as any).n;
+  const visitsMeasuredSince = (db.prepare('SELECT MIN(date) d FROM ai_traffic WHERE site_id = ?').get(siteId) as any).d;
+  return { experts, gate, tokens, search, ai, answers, effects, ownerTodo, ownerTasks, teamSolved, waitingTriage, visitsMeasuredSince, top3 };
 }
 export const boardAgent: AgentFn = async (c) => {
   const day = mxNow().date, data = scorecard(c.db, c.site.id);
@@ -93,7 +100,8 @@ export const boardAgent: AgentFn = async (c) => {
 2) Por experto: qué hizo, qué resultado medido tiene (better/same/worse), y tu decisión: mantener, dar más trabajo o corregir. Nombres de expertos: ${JSON.stringify(EXPERTS)}.
 3) Puerta de calidad: cuántos cambios revisaste, cuántos pasaron, puntaje medio; si rechazas casi todo, di qué tiene que mejorar el equipo.
 4) Las 5 prioridades de la próxima semana, concretas.
-5) Lo que necesitas del dueño (máx 3).
+5) Lo que necesitas del dueño: SOLO lo que está en ownerTasks (máx 3, con su owner_ask). No le pidas revisar listas, accesos ni datos que no estén ahí. Si ownerTasks está vacío, escribe "Nada esta semana".
+Si visitsMeasuredSince es reciente (menos de 30 días), un número bajo de visitas no significa que la medición esté rota.
 Usa solo estos datos; si no alcanzan para concluir, dilo.
 ${audience(c)}
 DATOS: ${JSON.stringify(data)}` });
@@ -103,9 +111,9 @@ DATOS: ${JSON.stringify(data)}` });
 export function standupText(db: DatabaseSync, sites: Site[]): string {
   const lines = [`🗓️ Standup ${mxNow().date}`];
   for (const s of sites) {
-    const o = db.prepare("SELECT COALESCE(SUM(status = 'done' AND updated_at >= datetime('now','-24 hours')),0) done, COALESCE(SUM(status = 'failed' AND updated_at >= datetime('now','-24 hours')),0) failed, COALESCE(SUM(status = 'running' AND updated_at >= datetime('now','-24 hours')),0) running, COALESCE(SUM(status = 'open' AND action = 'owner'),0) ownerTodo FROM opportunities WHERE site_id = ?").get(s.id) as any;
+    const o = db.prepare("SELECT COALESCE(SUM(status = 'done' AND updated_at >= datetime('now','-24 hours')),0) done, COALESCE(SUM(status = 'failed' AND updated_at >= datetime('now','-24 hours')),0) failed, COALESCE(SUM(status = 'running' AND updated_at >= datetime('now','-24 hours')),0) running, COALESCE(SUM(status = 'open' AND action = 'owner' AND triaged_at IS NOT NULL),0) ownerTodo, COALESCE(SUM(triaged_at >= datetime('now','-24 hours') AND (status = 'dismissed' OR action != 'owner')),0) solved FROM opportunities WHERE site_id = ?").get(s.id) as any;
     const g = db.prepare("SELECT COUNT(*) reviewed, COALESCE(SUM(json_extract(payload_json,'$.director.verdict') = 'ok'),0) passed FROM approvals WHERE site_id = ? AND datetime(json_extract(payload_json,'$.director.at')) >= datetime('now','-24 hours')").get(s.id) as any;
-    lines.push(`${hostOf(s)}: ${o.done} hechas, ${o.failed} fallidas, ${o.running} en curso, ${o.ownerTodo} para el dueño, Director ${g.passed}/${g.reviewed} aprobadas`);
+    lines.push(`${hostOf(s)}: ${o.done} hechas, ${o.failed} fallidas, ${o.running} en curso, ${o.ownerTodo} para el dueño, ${o.solved} resueltas por el equipo, Director ${g.passed}/${g.reviewed} aprobadas`);
   }
   lines.push(`Tokens hoy: ${todayTokens(db)} de ${dailyBudget()}`); return lines.join('\n');
 }
@@ -121,4 +129,4 @@ export function directorTick(db: DatabaseSync, sites: Site[], run: (db: Database
   for (const site of sites) if (db.prepare("SELECT 1 FROM approvals WHERE site_id = ? AND status = 'pending' AND kind IN ('post','fix') AND json_extract(payload_json, '$.director') IS NULL LIMIT 1").get(site.id) && !db.prepare("SELECT 1 FROM agent_queue WHERE agent = 'director' AND site_id = ? AND state = 'failed'").get(site.id)) { void run(db, 'director', site, null); n++; }
   return n;
 }
-export const COMPANY_AGENTS: Record<string, AgentFn> = { director: directorAgent, board: boardAgent, explorer: explorerAgent, authority: authorityAgent, kits: kitsAgent };
+export const COMPANY_AGENTS: Record<string, AgentFn> = { director: directorAgent, board: boardAgent, explorer: explorerAgent, authority: authorityAgent, kits: kitsAgent, triage: triageAgent };

@@ -156,7 +156,7 @@ export async function runSite(db: DatabaseSync, site: Site, { concurrency = 2, l
     }
     // Resolve what this run re-checked, plus pages that left the site (a complete crawl no longer reaches them:
     // found live on Blockchains.click's dynamic sitemap). A crawl cut off by the page limit proves nothing about the rest.
-    const stale = db.prepare("SELECT id, rule_id, subject FROM findings WHERE site_id = ? AND status = 'open' AND last_run_id != ?").all(site.id, runId) as { id: number; rule_id: string; subject: string }[];
+    const stale = db.prepare("SELECT id, rule_id, subject FROM findings WHERE site_id = ? AND status = 'open' AND last_run_id != ? AND rule_id NOT LIKE 'task.%'").all(site.id, runId) as { id: number; rule_id: string; subject: string }[];
     for (const s of stale) if (canResolve(s, curStatus, complete)) {
       db.prepare("UPDATE findings SET status = 'resolved', resolved_at = datetime('now') WHERE id = ?").run(s.id);
       resolved.push(s);

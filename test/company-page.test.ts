@@ -12,6 +12,7 @@ test('company page and opportunity actions', () => {
     db.exec("INSERT INTO sites (id,url) VALUES (1,'https://example.com')");
     const insert = db.prepare('INSERT INTO opportunities (site_id,expert,kind,subject,hypothesis,evidence_json,impact,confidence,effort,action) VALUES (1,?,?,?,?,?,3,3,1,?)');
     const owner = Number(insert.run('geo', 'listing', 'Directory', '<script>alert(1)</script>', JSON.stringify({ url: 'https://x.com', how: 'Sign up' }), 'owner').lastInsertRowid);
+    db.prepare("UPDATE opportunities SET triaged_at = datetime('now') WHERE id = ?").run(owner);
     const other = Number(insert.run('contenido', 'improve', 'Article', 'Improve it', '{}', 'improver').lastInsertRowid);
     db.exec("INSERT INTO director_reports (site_id,kind,day,text) VALUES (0,'standup','2026-01-01','Standup text'); INSERT INTO knowledge_proposals (title,change,source_url,evidence,status,reason) VALUES ('Proposal title','change','https://example.com','evidence','accepted','reason')");
     const html = companyPage(db);
