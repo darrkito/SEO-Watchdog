@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Site } from '../db.ts';
-import { ask, audience, mxNow, weeklySummary, type AgentFn } from './agents.ts';
+import { ask, audience, mxNow, weeklySummary, stripDerived, type AgentFn } from './agents.ts';
 import { sendAlert } from '../alert.ts';
 import { aiSummary } from './ai.ts';
 import { positions } from '../search.ts';
@@ -23,29 +23,48 @@ export function parseVerdict(text: string): Verdict {
   const strings = (v: unknown, cap: number): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, cap) : [];
   return { verdict: j.verdict === 'ok' && score >= PASS_SCORE ? 'ok' : 'reject', score, strengths: strings(j.strengths, 3), issues: strings(j.issues, 8), top3: strings(j.top3, 3), at: new Date().toISOString() };
 }
-export function directorPrompt(site: Site, a: { kind: string; title: string; payload_json: string; diff: string }, brief: string): string {
+export function directorPrompt(site: Site, a: { kind: string; title: string; payload_json: string; diff: string }, brief: string, derived: string[] = [], today = mxNow().date): string {
   let p: any; try { p = JSON.parse(a.payload_json) ?? {}; } catch { p = {}; }
-  return `${RUBRIC}\n\nSITIO: ${site.url}\nTIPO: ${a.kind}\nTÍTULO: ${a.title}\nCONSULTA PRINCIPAL: ${p.query ?? p.slug ?? ''}\n${brief}\nDIFF (lo que se publicaría):\n${a.diff.slice(0, 40_000)}`;
+  const { diff, removed } = stripDerived(a.diff, derived);
+  let ordered = diff.split(/(?=^diff --git )/m).sort((a, b) => Number(/^diff --git a\/\S*\bsitemap\.xml /m.test(a)) - Number(/^diff --git a\/\S*\bsitemap\.xml /m.test(b))).join('');
+  if (typeof p.publishAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.publishAt) && p.publishAt > today) ordered = ordered.split(p.publishAt).join(today);
+  const omitted = Math.max(0, ordered.length - 60000);
+  const shown = ordered.slice(0, 60000) + (omitted ? `\n[diff cortado: faltan ${omitted} caracteres; no rechaces por lo que no se ve]` : '');
+  const type = a.kind === 'post' ? (a.title.startsWith('New post: ') ? 'post nuevo' : 'actualización de un post existente') : 'cambio';
+  return `${RUBRIC}\n\nSITIO: ${site.url}\nTIPO: ${a.kind} (${type})\nTÍTULO: ${a.title.replace(/^(New post|Update|Improve): /, '')}\nCONSULTA PRINCIPAL: ${p.query ?? p.slug ?? ''}\n${brief}\nHOY: ${today}. La fecha de publicación la pone el código al publicar: no la juzgues.${removed.length ? `\nArchivos generados que no se muestran: ${removed.join(', ').slice(0, 400)}` : ''}\nDIFF (lo que se publicaría):\n${shown}`;
 }
-export function applyVerdict(db: DatabaseSync, approvalId: number, v: Verdict): void {
+export function applyVerdict(db: DatabaseSync, approvalId: number, v: Verdict): 'ok' | 'retry' | 'rejected' {
   const a = db.prepare('SELECT * FROM approvals WHERE id = ?').get(approvalId) as any;
-  if (!a || a.status !== 'pending') return;
+  if (!a || a.status !== 'pending') return 'ok';
   const p = JSON.parse(a.payload_json); p.director = v;
   db.prepare('UPDATE approvals SET payload_json = ? WHERE id = ?').run(JSON.stringify(p), approvalId);
-  if (v.verdict === 'reject') {
-    db.prepare("UPDATE approvals SET status = 'rejected', decided_at = datetime('now'), note = ? WHERE id = ?").run(`Director ${v.score}/10: ${v.issues.join('; ')}`.slice(0, 1000), approvalId);
-    if (typeof p.topicId === 'number') db.prepare("UPDATE topics SET status = 'rejected' WHERE id = ?").run(p.topicId);
-  }
+  if (v.verdict !== 'reject') return 'ok';
+  const note = `Director ${v.score}/10: ${v.issues.join('; ')}`;
+  db.prepare("UPDATE approvals SET status = 'rejected', decided_at = datetime('now'), note = ? WHERE id = ?").run(note.slice(0, 1000), approvalId);
+  const duplicate = /canibali|cannibali/i.test(v.issues.join(' '));
+  const topicId = typeof p.topicId === 'number' ? p.topicId : null;
+  const tries = (db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND json_extract(payload_json,'$.director.verdict') = 'reject' AND created_at >= datetime('now','-30 days') AND ((? IS NOT NULL AND json_extract(payload_json,'$.topicId') = ?) OR (? IS NULL AND json_extract(payload_json,'$.slug') IS ?))").get(a.site_id, topicId, topicId, topicId, p.slug ?? null) as { n: number }).n;
+  const retry = !duplicate && tries < 2 && v.issues.length > 0;
+  if (topicId !== null) db.prepare('UPDATE topics SET status = ? WHERE id = ? AND site_id = ?').run(retry ? 'new' : 'rejected', topicId, a.site_id);
+  const pattern = a.kind === 'fix' ? `fix batch approval #${approvalId}:%` : `draft #${approvalId} %`;
+  if (retry) db.prepare("UPDATE opportunities SET status = 'open', attempts = attempts + 1, measure_at = NULL, snooze_until = NULL, result = ?, updated_at = datetime('now') WHERE site_id = ? AND result LIKE ?").run(note.slice(0, 500), a.site_id, pattern);
+  else db.prepare("UPDATE opportunities SET status = ?, measure_at = NULL, result = ?, updated_at = datetime('now') WHERE site_id = ? AND result LIKE ?").run(duplicate ? 'dismissed' : 'failed', note.slice(0, 500), a.site_id, pattern);
+  return retry ? 'retry' : 'rejected';
 }
 export const directorAgent: AgentFn = async (c) => {
   const rows = c.db.prepare("SELECT * FROM approvals WHERE site_id = ? AND status = 'pending' AND kind IN ('post','fix') AND json_extract(payload_json, '$.director') IS NULL ORDER BY id LIMIT 5").all(c.site.id) as any[];
   if (!rows.length) return 'nothing to review';
   const out: string[] = [];
   for (const a of rows) {
-    const text = await ask(c, { role: 'director', cwd: tmpdir(), tools: ['WebSearch', 'WebFetch'], maxTurns: 8, timeoutMs: 900_000, prompt: directorPrompt(c.site, a, audience(c)) });
-    let v: Verdict; try { v = parseVerdict(text); } catch { v = { verdict: 'reject', score: 0, strengths: [], issues: ['El Director no devolvió un veredicto legible.'], top3: [], at: new Date().toISOString() }; }
-    applyVerdict(c.db, a.id, v); out.push(`#${a.id} ${v.verdict} ${v.score}/10`);
-    if (v.verdict === 'reject') await sendAlert(`🧑‍⚖️ Director rechazó ${a.title} (${v.score}/10) en ${hostOf(c.site)}: ${v.issues.slice(0, 3).join(' · ')}`);
+    const prompt = directorPrompt(c.site, a, audience(c), c.cfg?.derivedPaths ?? []);
+    const review = (prompt: string) => ask(c, { role: 'director', cwd: tmpdir(), tools: ['WebSearch', 'WebFetch'], maxTurns: 8, timeoutMs: 900_000, prompt });
+    let v: Verdict; try { v = parseVerdict(await review(prompt)); } catch { v = { verdict: 'reject', score: 0, strengths: [], issues: ['El Director no devolvió un veredicto legible.'], top3: [], at: new Date().toISOString() }; }
+    if (v.verdict === 'reject' && !v.issues.length) {
+      try { v = parseVerdict(await review(prompt + '\nTu respuesta anterior rechazó sin decir por qué. Responde de nuevo con issues concretos.')); } catch { /* retain first verdict */ }
+      if (v.verdict === 'reject' && !v.issues.length) v.issues = ['El Director no explicó el rechazo.'];
+    }
+    const result = applyVerdict(c.db, a.id, v); out.push(`#${a.id} ${v.verdict} ${v.score}/10`);
+    if (v.verdict === 'reject') await sendAlert(`🧑‍⚖️ Director rechazó ${a.title} (${v.score}/10) en ${hostOf(c.site)}: ${v.issues.slice(0, 3).join(' · ')}${result === 'retry' ? ' (se reintenta con estas correcciones)' : ''}`);
   }
   return out.join('; ');
 };

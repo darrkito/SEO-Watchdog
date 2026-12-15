@@ -24,7 +24,7 @@ test('parse verdict and enforce threshold', () => {
 test('apply verdict rejects topic or retains pending approval', fixture((db) => {
   db.exec("INSERT INTO topics (id,site_id,title,slug) VALUES (1,1,'Topic','s'); INSERT INTO approvals (id,site_id,agent,kind,title,payload_json) VALUES (1,1,'writer','post','Post','{\"slug\":\"s\",\"topicId\":1}'),(2,1,'writer','post','Post','{}')");
   applyVerdict(db, 1, verdict(4)); const a = db.prepare('SELECT * FROM approvals WHERE id=1').get();
-  assert.equal(a.status, 'rejected'); assert.match(a.note, /^Director 4\/10/); assert.equal(db.prepare('SELECT status FROM topics WHERE id=1').get().status, 'rejected'); assert.equal(JSON.parse(a.payload_json).director.score, 4);
+  assert.equal(a.status, 'rejected'); assert.match(a.note, /^Director 4\/10/); assert.equal(db.prepare('SELECT status FROM topics WHERE id=1').get().status, 'new'); assert.equal(JSON.parse(a.payload_json).director.score, 4);
   applyVerdict(db, 2, verdict(9, 'ok')); const b = db.prepare('SELECT * FROM approvals WHERE id=2').get(); assert.equal(b.status, 'pending'); assert.equal(JSON.parse(b.payload_json).director.score, 9);
 }));
 test('draft warnings require a passing Director', fixture((db) => {

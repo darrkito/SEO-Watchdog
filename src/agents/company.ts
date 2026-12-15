@@ -9,6 +9,7 @@ import { postEffects } from './effects.ts';
 import { minTopicScore } from './topicdata.ts';
 import { domain } from './answers.ts';
 
+export const VANITY_GAP = /has \d+ pages on this topic|'s page has \d+ words/;
 export const SITE_PRIORITY = ['studioyume.mx', 'dizaynseo.com', 'luvory.com.mx', 'vexonmexico.com.mx', 'dizayn.com.mx', 'blockchains.click'];
 export const EXPERTS: Record<string, string> = { tecnico: 'SEO técnico', contenido: 'Contenido y keywords', aeo: 'AEO (respuestas directas)', aio: 'AIO (AI Overviews)', geo: 'GEO (asistentes de IA)', sxo: 'SXO (experiencia y conversión)', local: 'SEO local', autoridad: 'Autoridad y PR', competencia: 'Competencia', explorador: 'Explorador (R&D)', medicion: 'Medición', director: 'Director' };
 export type Opp = { site_id: number; expert: string; kind: string; subject: string; hypothesis: string; evidence: Record<string, unknown>; kpi: string; impact: number; confidence: number; effort: number; action: string; action_args?: Record<string, unknown> };
@@ -25,7 +26,7 @@ export function upsertOpportunity(db: DatabaseSync, o: Opp): 'inserted' | 'updat
   }
   const reopen = ['done', 'failed'].includes(existing.status) && existing.old;
   if (existing.status !== 'open' && !reopen) return 'skipped';
-  db.prepare(`UPDATE opportunities SET hypothesis = ?, evidence_json = ?, kpi = ?, impact = ?, confidence = ?, effort = ?, action = ?, action_args = ?, updated_at = datetime('now')${reopen ? ", status = 'open', result = NULL, outcome = NULL, measure_at = NULL" : ''} WHERE site_id = ? AND kind = ? AND subject = ?`).run(...values, o.site_id, o.kind, o.subject);
+  db.prepare(`UPDATE opportunities SET hypothesis = ?, evidence_json = ?, kpi = ?, impact = ?, confidence = ?, effort = ?, action = ?, action_args = ?, updated_at = datetime('now')${reopen ? ", status = 'open', result = NULL, outcome = NULL, measure_at = NULL, attempts = 0, snooze_until = NULL" : ''} WHERE site_id = ? AND kind = ? AND subject = ?`).run(...values, o.site_id, o.kind, o.subject);
   return reopen ? 'reopened' : 'updated';
 }
 
@@ -57,7 +58,7 @@ export function detect(db: DatabaseSync, site: Site, deps = { blogScores, positi
   } catch {}
   try {
     for (const x of deps.positions(db, site.id)?.down ?? []) {
-      if (x.before.position == null || x.now.position == null || x.now.position - x.before.position < 3 || (x.before.clicks < 1 && x.before.impressions < 50)) continue;
+      if (x.before.position == null || x.now.position == null || x.now.position - x.before.position < 3 || (x.before.clicks < 1 && (x.before.impressions < 50 || x.before.position > 30))) continue;
       const page = (db.prepare("SELECT page, SUM(impressions) i FROM metrics WHERE site_id = ? AND source = 'gsc' AND query = ? AND page != '' AND date >= date('now','-28 days') GROUP BY page ORDER BY i DESC LIMIT 1").get(site.id, x.key) as { page: string } | undefined)?.page;
       const slug = page ? new URL(page).pathname.match(/^\/blog\/([^/]+)\/?$/)?.[1] : undefined;
       add({ expert: 'contenido', kind: 'rank_drop', subject: x.key, hypothesis: 'Cayó más de 3 posiciones en una búsqueda que traía visitas.', evidence: { query: x.key, before: x.before, now: x.now, page }, kpi: 'position', impact: 4, confidence: 3, effort: 2, action: slug && capable(site, 'improver') ? 'improver' : 'owner', action_args: slug ? { slug } : undefined });
@@ -103,7 +104,7 @@ export function detect(db: DatabaseSync, site: Site, deps = { blogScores, positi
     if (r?.own && r.rivals[0] && (r.rivals[0].reviews ?? 0) > (r.own.reviews ?? 0) * 1.5) add({ expert: 'local', kind: 'reviews_gap', subject: 'google-reviews', hypothesis: 'Las reseñas son la palanca #1 de Maps (Whitespark 2026): el rival líder tiene muchas más.', evidence: { own: r.own, leader: r.rivals[0], missing: (r.rivals[0].reviews ?? 0) - (r.own.reviews ?? 0) }, kpi: 'reviews', impact: 4, confidence: 3, effort: 2, action: 'owner' });
   } catch {}
   try {
-    for (const a of (b?.actions ?? []).filter(a => !/maps|review|reseñ/i.test(a.text)).slice(0, 5)) add({ expert: 'competencia', kind: 'win', subject: a.text.slice(0, 120), hypothesis: a.fix, evidence: { text: a.text }, kpi: 'position', impact: 3, confidence: 2, effort: 3, action: 'owner' });
+    for (const a of (b?.actions ?? []).filter(a => !/maps|review|reseñ/i.test(a.text) && !VANITY_GAP.test(a.text)).slice(0, 5)) add({ expert: 'competencia', kind: 'win', subject: a.text.slice(0, 120), hypothesis: a.fix, evidence: { text: a.text }, kpi: 'position', impact: 3, confidence: 2, effort: 3, action: 'owner' });
   } catch {}
   try {
     for (const r of db.prepare("SELECT e.subject url, s.url rival FROM events e JOIN sites s ON s.id = e.site_id WHERE s.kind = 'competitor' AND s.parent_site_id = ? AND e.type = 'page.new' AND e.created_at >= datetime('now','-7 days') LIMIT 10").all(site.id) as { url: string; rival: string }[]) add({ expert: 'competencia', kind: 'rival_new_page', subject: r.url, hypothesis: 'Un rival publicó una página nueva: revisar si cubre una necesidad que nosotros no.', evidence: { rival: r.rival }, kpi: 'position', impact: 2, confidence: 2, effort: 2, action: 'owner' });
@@ -142,7 +143,7 @@ export async function dispatchTick(db: DatabaseSync, deps = { run: runAgent, now
     const sites = agentSites(db).sort((a, b) => sitePriority(a) - sitePriority(b));
     for (const site of sites) { for (const o of deps.detect(db, site)) upsertOpportunity(db, o); deps.measureOutcomes(db, site.id); }
     if (todayTokens(db) >= dailyBudget()) return record('budget reached');
-    const rows = db.prepare("SELECT * FROM opportunities WHERE status = 'open' AND action != 'owner'").all() as any[];
+    const rows = db.prepare("SELECT * FROM opportunities WHERE status = 'open' AND action != 'owner' AND (snooze_until IS NULL OR snooze_until <= datetime('now'))").all() as any[];
     const candidates = rows.flatMap(o => { const site = sites.find(s => s.id === o.site_id); if (!site || !capable(site, o.action) || !isEnabled(db, o.action, site.id)) return []; const { n } = db.prepare("SELECT COUNT(*) n FROM opportunities WHERE site_id = ? AND status IN ('running','done','failed') AND date(updated_at) = date('now')").get(site.id) as { n: number }; return n < maxPerSiteDay() ? [{ o, site }] : []; });
     const weights = new Map<string, number>();
     for (const { o } of candidates) if (!weights.has(o.expert)) weights.set(o.expert, expertWeight(db, o.expert));
@@ -154,10 +155,14 @@ export async function dispatchTick(db: DatabaseSync, deps = { run: runAgent, now
     try { await deps.run(db, o.action, site, null, o.action_args ? JSON.parse(o.action_args) : undefined); } catch {}
     const run = db.prepare('SELECT status, output, error FROM agent_runs WHERE agent = ? AND site_id = ? AND started_at >= ? ORDER BY id DESC LIMIT 1').get(o.action, site.id, since) as any;
     let status: string;
-    if (run?.status === 'ok') {
+    if (run?.status === 'ok' && (run.output ?? '').startsWith('skipped')) {
+      status = 'open'; const until = run.output.match(/until (\d{4}-\d{2}-\d{2})/)?.[1];
+      db.prepare("UPDATE opportunities SET status = 'open', result = ?, snooze_until = COALESCE(?, datetime('now','+7 days')), updated_at = datetime('now') WHERE id = ?").run(run.output.slice(0, 500), until ?? null, o.id);
+    } else if (run?.status === 'ok') {
       status = 'done'; const measure = ['improver', 'writer'].includes(o.action) && !(run.output ?? '').startsWith('skipped');
       db.prepare(`UPDATE opportunities SET status = 'done', result = ?, measure_at = ${measure ? "datetime('now','+28 days')" : 'NULL'}, updated_at = datetime('now') WHERE id = ?`).run((run.output ?? '').slice(0, 500), o.id);
     } else if (!run || run.status === 'limited') { status = 'open'; db.prepare("UPDATE opportunities SET status = 'open', updated_at = datetime('now') WHERE id = ?").run(o.id); }
+    else if (o.attempts === 0) { status = 'open'; db.prepare("UPDATE opportunities SET status = 'open', attempts = 1, result = ?, snooze_until = datetime('now','+1 day'), updated_at = datetime('now') WHERE id = ?").run((run.error ?? 'failed').slice(0, 500), o.id); }
     else { status = 'failed'; db.prepare("UPDATE opportunities SET status = 'failed', result = ?, updated_at = datetime('now') WHERE id = ?").run((run.error ?? 'failed').slice(0, 500), o.id); }
     return record(`dispatched ${o.kind} ${o.subject} on ${hostOf(site)}: ${status}`);
   } finally { busy = false; }

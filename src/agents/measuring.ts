@@ -7,3 +7,10 @@ export function measuring(db: DatabaseSync, siteId: number, exceptApprovalId?: n
   return out;
 }
 
+
+export function changedRecently(text: string, today: string, days = 42): string | null {
+  const dates = text.split(/\r?\n/).filter(line => /\b(modifiedAt|dateModified|updatedDate|updated|lastmod|publishedAt|datePublished|pubDate|date)\b/i.test(line)).flatMap(line => line.match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? []).filter(date => date <= today && Number.isFinite(Date.parse(date + 'T00:00:00Z'))).sort();
+  const latest = dates.at(-1); if (!latest) return null;
+  const until = new Date(Date.parse(latest + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+  return until > today ? until : null;
+}

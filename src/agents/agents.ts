@@ -1,7 +1,7 @@
 import { checkSpeed } from './speed.ts';
 import { checkAnswers, aiGaps } from './answers.ts';
 import { checkIndex } from './index.ts';
-import { measuring } from './measuring.ts';
+import { measuring, changedRecently } from './measuring.ts';
 export { measuring } from './measuring.ts';
 import { systemPrompt, EFFORT, MODEL, type Role } from './templates/roles.ts';
 import type { Stage } from './jobs.ts';
@@ -465,13 +465,13 @@ export const writerAgent: AgentFn = async (c) => {
     if (!t) throw new Error('That topic is not in this site\'s backlog any more.');
     if ((t as any).status !== 'new') return `skipped: "${t.title}" is already ${(t as any).status}`;
     if (blockedFact(c, topicSlug(t))) return `skipped: ${topicSlug(t)} waits for your answer`;
-    return draftTopic(c, t, nextFreeDate(c.db, c.site.id));
+    return draftTopic(c, t, t.action?.startsWith('merge:') ? mxNow().date : nextFreeDate(c.db, c.site.id));
   }
   const pending = c.db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'pending'").get(c.site.id) as { n: number };
   if (pending.n >= 2) return `skipped: ${pending.n} drafts already waiting for approval`;
   const topic = c.db.prepare(`SELECT * FROM topics WHERE site_id = ? AND status = 'new' AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.site_id = topics.site_id AND q.slug = CASE WHEN topics.action LIKE 'merge:%' THEN substr(topics.action, 7) ELSE topics.slug END AND q.status IN ('open','dismissed')) ORDER BY ${TOPIC_ORDER} DESC, id LIMIT 1`).get(c.site.id) as Draftable | undefined;
   if (!topic) return 'skipped: no topics in the backlog (the researcher runs Sundays)';
-  return draftTopic(c, topic, nextPublishDate());
+  return draftTopic(c, topic, topic.action?.startsWith('merge:') ? mxNow().date : nextPublishDate());
 };
 
 /** One click on a low-scoring post: the writer reworks that post, driven by the measured reasons for its score. */
@@ -483,7 +483,7 @@ export const improverAgent: AgentFn = async (c) => {
   const row = blogScores(c.db, c.site).find((r) => r.slug === slug);
   if (!row) throw new Error(`no crawled blog post with slug ${slug}`);
   if (Array.isArray(c.args?.reasons) && c.args.reasons.length > 0 && c.args.reasons.every((r) => typeof r === 'string')) {
-    if (row.action === 'measuring') return `skipped: ${slug}: measuring`;
+    if (row.action === 'measuring') { const until = measuring(c.db, c.site.id).get(slug)?.until; return `skipped: ${slug}: measuring${until ? ` until ${until}` : ''}`; }
     const reasons = c.args.reasons;
     return draftTopic(c, { id: null, title: row.title || slug, slug, query: c.args.query ?? row.topQuery ?? '', action: `merge:${slug}`, improve: true, improveAction: 'improve', reasons,
       why: `${reasons.join('; ')}${row.impressions ? `. Search Console 28d: ${row.impressions} impresiones, ${row.clicks} clics, posición media ${row.position}` : '. Sin datos de búsqueda aún'}` }, mxNow().date);
@@ -693,8 +693,21 @@ export async function draftTopicHybrid(c: Ctx, topic: Draftable, publishAt: stri
   return `${out} | hybrid: ${result.stages.plans} plan, ${result.stages.patches} patch, ${result.stages.executions} codex, ${result.stages.reviews} review, ${result.stages.rounds} extra round(s)`;
 }
 
+export function directorFeedback(db: DatabaseSync, siteId: number, slug: string, topicId?: number | null): string | undefined {
+  const row = db.prepare("SELECT payload_json FROM approvals WHERE site_id = ? AND kind = 'post' AND status = 'rejected' AND (json_extract(payload_json,'$.slug') = ? OR (? IS NOT NULL AND json_extract(payload_json,'$.topicId') = ?)) AND json_extract(payload_json,'$.director.verdict') = 'reject' AND datetime(COALESCE(decided_at, created_at)) >= datetime('now','-30 days') ORDER BY datetime(COALESCE(decided_at, created_at)) DESC, id DESC LIMIT 1").get(siteId, slug, topicId ?? null, topicId ?? null) as { payload_json: string } | undefined;
+  if (!row) return undefined;
+  const director = JSON.parse(row.payload_json).director;
+  const issues = Array.isArray(director.issues) ? director.issues.filter((x: unknown): x is string => typeof x === 'string' && !!x.trim()).map((x: string) => x.slice(0, 220)) : [];
+  return issues.length ? `El Director rechazó el borrador anterior (${director.score}/10). Corrige TODO esto:\n- ${issues.join('\n- ')}` : undefined;
+}
+
 async function draftTopic(c: Ctx, topic: Draftable, publishAt: string): Promise<string> {
   const s = startDraft(c, topic, publishAt);
+  if (s.merge && topic.improveAction !== 'retitle' && !(topic.improve && !c.args?.reasons)) {
+    const until = measuring(c.db, c.site.id).get(s.merge)?.until ?? changedRecently(currentOf(s.cfg, s.wt, s.merge), mxNow().date);
+    if (until) return `skipped: ${s.merge}: measuring until ${until}`;
+  }
+  c.priorFailure ??= directorFeedback(c.db, c.site.id, s.merge ?? topic.slug, topic.id);
   if (executorMode() === 'hybrid') return draftTopicHybrid(c, topic, publishAt, s);
   c.progress?.('working');
   const { cfg, branch, wt, merge, opts, brief } = s;
@@ -708,6 +721,7 @@ Trabaja SOLO editando archivos en este repo (no ejecutes comandos).
 ${topic.improveAction === 'retitle' ? NO_RESEARCH : `Investiga en la web fuentes primarias para cualquier dato no comercial y cítalas en sources solo si abriste la página.\n${MINI_AUDIT}`}
 ${cfg.rules}
 ${cfg.writerRules}
+${c.priorFailure ?? ''}
 ${audience(c)}${customerQuestions(new URL(c.site.url).hostname)}
 ${ownerSection(ownerFacts(c))}
 DATOS AUTORIZADOS DEL REPO: ${JSON.stringify(facts)}

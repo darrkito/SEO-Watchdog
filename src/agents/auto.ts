@@ -26,7 +26,7 @@ export function autoBlockers(db: DatabaseSync, a: any, coreUpdate: Updates | und
   }
   if (a.kind === 'post' && (type === 'new' || type === 'rewrite') && coreUpdate !== undefined) {
     if (coreUpdate === null) out.push('Could not check Google updates.');
-    else if (coreUpdate.some(x => /core update/i.test(x.name) && x.ended == null)) out.push('Google core update in progress.');
+    else if (coreUpdate.some(x => /core update/i.test(x.name) && x.ended == null && !x.announced)) out.push('Google core update in progress.');
   }
   return out;
 }
