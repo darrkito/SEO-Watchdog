@@ -93,12 +93,13 @@ export function validQuestionQuote(wt: string, file: unknown, quote: unknown): b
 }
 const kinds = Object.keys(TRIAGE_GUIDE), marks = kinds.map(() => '?').join(',');
 const pending = `site_id = ? AND status = 'open' AND action = 'owner' AND triaged_at IS NULL AND (snooze_until IS NULL OR snooze_until <= datetime('now')) AND kind IN (${marks})`;
+export function runningUpdates(list: Awaited<ReturnType<typeof fetchRankingUpdates>>) { return list?.filter(update => update.announced !== true) ?? null; }
 export async function triageAgent(c: Parameters<AgentFn>[0]): Promise<string> {
   if (!c.cfg) throw new Error('no agent config for this site');
   const rows = (c.db.prepare(`SELECT * FROM opportunities WHERE ${pending}`).all(c.site.id, ...kinds) as any[]).sort((a,b) => oppScore(b)-oppScore(a)).slice(0,4);
   const questions = c.db.prepare("SELECT * FROM questions WHERE site_id = ? AND status = 'open' AND triaged_at IS NULL ORDER BY id LIMIT 2").all(c.site.id) as any[];
   if (!rows.length && !questions.length) return 'nothing to triage';
-  let updates: unknown = null; try { if (rows.length) updates = await fetchRankingUpdates(); } catch {}
+  let updates: unknown = null; try { if (rows.length) updates = runningUpdates(await fetchRankingUpdates()); } catch {}
   let wt: string | undefined; const worktree = () => wt ??= prepareWorktree(c.cfg!, 'agent/triage');
   const counts = { close: 0, fix: 0, improve: 0, wait: 0, owner: 0 }; let qcount = 0;
   const call = (prompt: string) => ask(c, { role: 'analyst', cwd: worktree(), tools: ['Read','Grep','Glob','WebSearch','WebFetch'], maxTurns: 15, timeoutMs: 900_000, prompt });

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../src/db.ts';
-import { parseDecision, applyDecision, triageTick, validQuestionQuote, triagePrompt } from '../src/agents/triage.ts';
+import { parseDecision, applyDecision, triageTick, validQuestionQuote, triagePrompt, runningUpdates } from '../src/agents/triage.ts';
 import { upsertOpportunity } from '../src/agents/company.ts';
 import { kitsTick } from '../src/agents/kits.ts';
 import { companyPage, companyPost } from '../src/views/company.ts';
@@ -12,6 +12,12 @@ import { companyPage, companyPost } from '../src/views/company.ts';
 const reason = 'Comprobé los datos de esta tarea y encontré una causa concreta.';
 const ctx = { today: '2026-01-01', slugs: ['post'], canImprove: true, canFix: true };
 const parse = (j: any, c = ctx) => parseDecision(JSON.stringify({ reason, ...j }), { subject: 'https://example.com/' }, c);
+test('only running ranking updates reach triage', () => {
+  const running = { name: 'Running', began: '2026-12-01', ended: null };
+  const announced = { name: 'Announced', began: '2026-12-01', ended: null, announced: true as const };
+  assert.deepEqual(runningUpdates([announced, running]), [running]);
+  assert.equal(runningUpdates(null), null);
+});
 test('decision validation', () => {
   assert.ok(triagePrompt({ url: 'https://example.com' } as any, {}, {}, '', '', '2026-12-15').includes('HOY: 2026-12-15'));
   for (const j of [{decision:'close'}, {decision:'wait',until:'2026-02-01'}, {decision:'fix',instructions:['change it']}, {decision:'improve',slug:'post',instructions:['change it']}, {decision:'owner',needs:'dato',ask:'Necesitamos conocer este dato concreto.'}]) assert.ok(parse(j));
