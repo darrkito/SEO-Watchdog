@@ -237,3 +237,8 @@ Luvory (#1) and Vexon (#5) run all seven agents (`src/agents/sites.ts`, `hooks.t
 - Result for Vexon: on-page beats rivals; gap is Google Maps + authority. Ranks 11-19: #1 clima, #3 obra, #2 remodelación; head terms still outside top 10.
 - Codex job status is per cwd: run `codex-companion status` from the repo dir. Ticket pattern that worked: tell Codex to reply BLOCKED on contradictions; fix the ticket, rerun.
 - Open: tracked search "renta de caseta de obra Guadalajara" is adjacent (owner to decide), Vexon H1 is two block spans (optional `{' '}` fix in VexonWeb).
+
+## 2026-12-15: company triage, Director feedback, owner table, form count (C7-C10)
+- Tickets in `docs/company-tickets/C7..C10`; master doc `~/Multi Agents plan/empresa-seo-autonoma.md`.
+- Every owner item is checked by its expert first (`src/agents/triage.ts`, 06:00-22:00; by hand: `node src/cli.ts agent triage <site>`). `/company` opens with "100% needs you".
+- Next checks: Director pass rate after C7, first real `form_lead` for dizaynseo, blockchains.click sitemap read by GSC (12-17).
