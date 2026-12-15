@@ -17,6 +17,8 @@ export async function checkIndex(db: DatabaseSync, site: Site, inspect: typeof i
       const verdict = result.verdict ?? '';
       const drop = row.verdict === 'PASS' && verdict !== 'PASS';
       put.run(site.id, row.url, verdict, result.coverageState ?? '', result.lastCrawlTime ?? null, drop ? new Date().toISOString() : null);
+      // Deleted, not 'done': a done row blocks a new task for 28 days if the page drops again, and counts toward the site's daily dispatch cap.
+      if (verdict === 'PASS') db.prepare("DELETE FROM opportunities WHERE site_id = ? AND kind = 'deindexed' AND subject = ? AND status = 'open'").run(site.id, row.url);
       checked++; if (drop) dropped.push(row.url);
     } catch (e) {
       const message = String((e as Error).message ?? e);
