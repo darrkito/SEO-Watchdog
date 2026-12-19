@@ -280,13 +280,13 @@ export function replayReport(clusters: Cluster[], pool: PoolEntry[]): string {
 }
 
 export type ResearchPick = { clusterId: string; title: string; slug: string; action: string; why: string; fit: boolean };
-export function acceptPicks(picks: unknown, shortlist: Cluster[], takenSlugs: Iterable<string>): (ResearchPick & { query: string; cluster: Cluster })[] {
-  const taken = new Set(takenSlugs), seen = new Set<string>(), clusters = new Map(shortlist.map((c) => [c.id, c]));
+export function acceptPicks(picks: unknown, shortlist: Cluster[], takenSlugs: Iterable<string>, postSlugs?: Iterable<string>): (ResearchPick & { query: string; cluster: Cluster })[] {
+  const taken = new Set(takenSlugs), posts = postSlugs && new Set(postSlugs), seen = new Set<string>(), clusters = new Map(shortlist.map((c) => [c.id, c]));
   if (!Array.isArray(picks)) return [];
   const accepted: (ResearchPick & { query: string; cluster: Cluster })[] = [];
   for (const p of picks) {
     const cluster = clusters.get(p?.clusterId);
-    if (!cluster || seen.has(cluster.id) || typeof p.title !== 'string' || !p.title.trim() || typeof p.slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.slug) || taken.has(p.slug) || typeof p.fit !== 'boolean' || typeof p.why !== 'string' || typeof p.action !== 'string' || !/^(new|merge:[a-z0-9]+(?:-[a-z0-9]+)*)$/.test(p.action)) continue;
+    if (!cluster || seen.has(cluster.id) || typeof p.title !== 'string' || !p.title.trim() || typeof p.slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.slug) || taken.has(p.slug) || typeof p.fit !== 'boolean' || typeof p.why !== 'string' || typeof p.action !== 'string' || !/^(new|merge:[a-z0-9]+(?:-[a-z0-9]+)*)$/.test(p.action) || (posts && p.action.startsWith('merge:') && !posts.has(p.action.slice(6)))) continue; // a merge target must be a real post, or every draft fails the wiring check
     seen.add(cluster.id); taken.add(p.slug); accepted.push({ ...p, query: cluster.primary, cluster });
     if (accepted.length === 12) break;
   }

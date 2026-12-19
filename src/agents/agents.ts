@@ -387,7 +387,7 @@ Responde SOLO con un arreglo JSON: [{"clusterId":"...","title":"...","slug":"keb
   const proposed = extractJson<any[]>(text);
   const ids = new Set(shortlist.map((cluster) => cluster.id));
   if (Array.isArray(proposed)) for (const pick of proposed) if (!ids.has(pick?.clusterId)) c.log(`rejected out-of-pool: ${pick?.clusterId}`);
-  const accepted = acceptPicks(proposed, shortlist, [...posts.map((p) => p.slug), ...backlog]);
+  const accepted = acceptPicks(proposed, shortlist, [...posts.map((p) => p.slug), ...backlog], posts.map((p) => p.slug));
   const trends = await trendsFor(headTerms(clusters, services), opts.country, { db: c.db, max: 5 });
   const ins = c.db.prepare('INSERT OR IGNORE INTO topics (site_id, title, slug, query, action, why, score, segment, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const min = minTopicScore();

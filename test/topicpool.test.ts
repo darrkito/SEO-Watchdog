@@ -41,6 +41,7 @@ test('picks use pool queries and rescore uses cluster demand', async () => {
   const clusters = clusterQueries([entry]), pick = { clusterId: clusters[0].id, title: 'Title', slug: 'title', action: 'new', why: 'reason', fit: true, query: 'invented' };
   const accepted = acceptPicks([{ ...pick, clusterId: 'invented' }, pick, { ...pick, slug: 'another' }], clusters, []);
   assert.equal(accepted.length, 1); assert.equal(accepted[0].query, entry.query); assert.equal(clusterId('móviles oficinas'), clusters[0].id);
+  assert.equal(acceptPicks([{ ...pick, action: 'merge:no-such-post' }], clusters, [], ['real-post']).length, 0); assert.equal(acceptPicks([{ ...pick, action: 'merge:real-post' }], clusters, [], ['real-post']).length, 1);
   assert.equal(rescoreVerdict(clusters[0]), 'keep'); assert.equal(rescoreVerdict({ ...clusters[0], gscImpressions: 9 }), 'reject'); assert.equal(rescoreVerdict(undefined), 'reject');
 });
 
