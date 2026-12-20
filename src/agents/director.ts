@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Site } from '../db.ts';
-import { ask, audience, mxNow, weeklySummary, stripDerived, type AgentFn } from './agents.ts';
+import { ask, audience, mxNow, weeklySummary, stripDerived, LimitError, type AgentFn } from './agents.ts';
 import { sendAlert } from '../alert.ts';
 import { aiSummary } from './ai.ts';
 import { positions } from '../search.ts';
@@ -62,9 +62,10 @@ export const directorAgent: AgentFn = async (c) => {
   for (const a of rows) {
     const prompt = directorPrompt(c.site, a, audience(c), c.cfg?.derivedPaths ?? [], undefined, c.cfg?.sellingSeoPaths ?? []);
     const review = (prompt: string) => ask(c, { role: 'director', cwd: tmpdir(), tools: ['WebSearch', 'WebFetch'], maxTurns: 8, timeoutMs: 900_000, prompt });
-    let v: Verdict; try { v = parseVerdict(await review(prompt)); } catch { v = { verdict: 'reject', score: 0, strengths: [], issues: ['El Director no devolvió un veredicto legible.'], top3: [], at: new Date().toISOString() }; }
+    let v: Verdict; try { v = parseVerdict(await review(prompt)); } catch (e) { if (e instanceof LimitError) throw e; // out of quota is not a verdict: the draft stays pending and is reviewed later
+      v = { verdict: 'reject', score: 0, strengths: [], issues: ['El Director no devolvió un veredicto legible.'], top3: [], at: new Date().toISOString() }; }
     if (v.verdict === 'reject' && !v.issues.length) {
-      try { v = parseVerdict(await review(prompt + '\nTu respuesta anterior rechazó sin decir por qué. Responde de nuevo con issues concretos.')); } catch { /* retain first verdict */ }
+      try { v = parseVerdict(await review(prompt + '\nTu respuesta anterior rechazó sin decir por qué. Responde de nuevo con issues concretos.')); } catch (e) { if (e instanceof LimitError) throw e; /* retain first verdict */ }
       if (v.verdict === 'reject' && !v.issues.length) v.issues = ['El Director no explicó el rechazo.'];
     }
     const fromOpp = a.kind === 'fix' && !!c.db.prepare("SELECT 1 FROM opportunities WHERE site_id = ? AND result LIKE ?").get(c.site.id, `fix batch approval #${a.id}:%`);
