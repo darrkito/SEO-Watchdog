@@ -772,11 +772,33 @@ export function noFixChanges(wt: string, meta: { fixed?: unknown; skipped?: unkn
 }
 export function sellingSeoViolation(path: string, before: string, after: string, locked: string[] = []): string | null {
   const lockRe = locked.length ? new RegExp(`\\d+(?:[.,]\\d+)*|\\b(?:${locked.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'gi') : /\d+(?:[.,]\d+)*/g;
-  const nums = (v: string) => (v.match(lockRe) ?? []).map((t) => t.toLowerCase()).join(',');
   const norm = (s: string) => s
-    .replace(/("?)title\1(\s*:\s*)"((?:[^"\\]|\\.)*\| Luvory)"/g, (_m, q, sep, v) => `${q}title${q}${sep}"<seo:${nums(v)}>"`)
-    .replace(/("?)(description|q|a)\1(\s*:\s*)"((?:[^"\\]|\\.)*)"/g, (_m, q, k, sep, v) => `${q}${k}${q}${sep}"<text:${nums(v)}>"`);
-  return norm(before) === norm(after) ? null : `${path}: only the wording of the SEO title (ending in "| Luvory"), the meta description and existing FAQ questions/answers may change, and every number and model name in them must stay exactly the same; revert every other change`;
+    .replace(/(?<![\w$])("?)title\1(\s*:\s*)"((?:[^"\\]|\\.)*\| Luvory)"/g, (_m, q, sep) => `${q}title${q}${sep}"<seo>"`)
+    .replace(/(?<![\w$])("?)(description|q|a)\1(\s*:\s*)"((?:[^"\\]|\\.)*)"/g, (_m, q, k, sep) => `${q}${k}${q}${sep}"<text>"`);
+  if (norm(before) !== norm(after)) return `${path}: something other than the SEO title (ending in "| Luvory"), the meta description or the wording of existing FAQ entries changed (or a FAQ entry was added/removed, or a title lost "| Luvory"); revert it`;
+  const values = (s: string) => [
+    ...Array.from(s.matchAll(/(?<![\w$])("?)title\1(\s*:\s*)"((?:[^"\\]|\\.)*\| Luvory)"/g), (m) => ({ key: 'title', value: m[3], index: m.index! })),
+    ...Array.from(s.matchAll(/(?<![\w$])("?)(description|q|a)\1(\s*:\s*)"((?:[^"\\]|\\.)*)"/g), (m) => ({ key: m[2], value: m[4], index: m.index! })),
+  ].sort((a, b) => a.index - b.index);
+  const oldValues = values(before), newValues = values(after);
+  for (let i = 0; i < newValues.length; i++) {
+    const counts = new Map<string, number>();
+    for (const token of oldValues[i].value.match(lockRe) ?? []) {
+      const t = token.toLowerCase();
+      counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    const extra: string[] = [];
+    for (const token of newValues[i].value.match(lockRe) ?? []) {
+      const t = token.toLowerCase(), count = counts.get(t) ?? 0;
+      if (count) counts.set(t, count - 1);
+      else extra.push(t);
+    }
+    if (extra.length) {
+      const { key, value } = newValues[i];
+      return `${path}: the ${key} "${value.slice(0, 80)}" adds ${extra.join(', ')}, which is not in the current ${key} ("${oldValues[i].value.slice(0, 80)}"); you may reword, reorder or drop figures and model names, never add or change them`;
+    }
+  }
+  return null;
 }
 export function sellingSeoCheck(cfg: AgentSite, wt: string): string[] {
   return changedFiles(wt).filter((f) => (cfg.sellingSeoPaths ?? []).includes(f)).map((f) =>

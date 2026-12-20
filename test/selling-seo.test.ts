@@ -23,9 +23,28 @@ test('protects other fields, numbers, model names and FAQ structure', () => {
   assert.notEqual(check('{ q: "x", a: "y" },\n', '{ q: "x", a: "y" },\n{ q: "n", a: "m" },\n'), null);
 });
 
+test('allows reordering and dropping figures and model names', () => {
+  const before = '"description": "Royal, Elite y Prestige. De 4 a 10+ tazas."';
+  const locked = ['Royal', 'Elite', 'Prestige'];
+  assert.equal(check(before, '"description": "De 4 a 10+ tazas: Royal, Elite y Prestige."', locked), null);
+  assert.equal(check(before, '"description": "Remolques Royal y Elite para tu evento."', locked), null);
+});
+
+test('identifies added figures and model names in the affected value', () => {
+  assert.match(check('a: "Royal hasta 150 personas"', 'a: "Royal hasta 180 personas"')!, /180/);
+  assert.match(check('a: "El Royal es ideal"', 'a: "El Royal o el Elite son ideales"', ['Royal', 'Elite'])!, /elite/);
+  assert.match(check('q: "150 personas", a: "150 personas"', 'q: "150 personas", a: "150 y 150 personas"')!, /adds 150/);
+  assert.match(check('q: "150 personas", a: "Sin límite"', 'q: "150 personas", a: "Hasta 150 personas"')!, /the a .*adds 150/);
+});
+
 test('director prompt includes owner authorization for configured selling paths', () => {
   const site = { url: 'https://luvory.com.mx' } as Site;
   const approval = { kind: 'fix', title: 'Fix', payload_json: '{}', diff: 'diff --git a/src/data/destinations.ts b/src/data/destinations.ts' };
   assert.match(directorPrompt(site, approval, '', [], undefined, ['src/data/destinations.ts']), /AUTORIZACIÓN DEL DUEÑO \(2026-12-20\)/);
   assert.doesNotMatch(directorPrompt(site, approval, ''), /AUTORIZACIÓN DEL DUEÑO \(2026-12-20\)/);
+});
+
+test('keys that only end in a, q, description or title stay locked', () => {
+  assert.notEqual(sellingSeoViolation('f', 'area: "Hasta 150 personas"', 'area: "Hasta 900 personas"'), null);
+  assert.notEqual(sellingSeoViolation('f', 'subtitle: "Algo | Luvory"', 'subtitle: "Otro | Luvory"'), null);
 });
