@@ -46,7 +46,8 @@ export function applyVerdict(db: DatabaseSync, approvalId: number, v: Verdict): 
   const topicId = typeof p.topicId === 'number' ? p.topicId : null;
   const tries = (db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND json_extract(payload_json,'$.director.verdict') = 'reject' AND created_at >= datetime('now','-30 days') AND ((? IS NOT NULL AND json_extract(payload_json,'$.topicId') = ?) OR (? IS NULL AND json_extract(payload_json,'$.slug') IS ?))").get(a.site_id, topicId, topicId, topicId, p.slug ?? null) as { n: number }).n;
   const fixOpp = a.kind === 'fix' ? db.prepare("SELECT id, attempts FROM opportunities WHERE site_id = ? AND result LIKE ?").get(a.site_id, `fix batch approval #${approvalId}:%`) as any : null;
-  const retry = !duplicate && (a.kind === 'fix' ? !!fixOpp && fixOpp.attempts < 1 : tries < 2) && v.issues.length > 0;
+  const fixTries = a.kind === 'fix' && !fixOpp ? (db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'fix' AND json_extract(payload_json,'$.director.verdict') = 'reject' AND created_at >= datetime('now','-3 days')").get(a.site_id) as { n: number }).n : 0;
+  const retry = !duplicate && (a.kind === 'fix' ? (fixOpp ? fixOpp.attempts < 1 : fixTries < 3) : tries < 2) && v.issues.length > 0;
   if (topicId !== null) db.prepare('UPDATE topics SET status = ? WHERE id = ? AND site_id = ?').run(retry ? 'new' : 'rejected', topicId, a.site_id);
   const pattern = a.kind === 'fix' ? `fix batch approval #${approvalId}:%` : `draft #${approvalId} %`;
   if (retry) db.prepare("UPDATE opportunities SET status = 'open', attempts = attempts + 1, measure_at = NULL, snooze_until = NULL, result = ?, updated_at = datetime('now') WHERE site_id = ? AND result LIKE ?").run(note.slice(0, 500), a.site_id, pattern);
@@ -66,7 +67,13 @@ export const directorAgent: AgentFn = async (c) => {
       try { v = parseVerdict(await review(prompt + '\nTu respuesta anterior rechazó sin decir por qué. Responde de nuevo con issues concretos.')); } catch { /* retain first verdict */ }
       if (v.verdict === 'reject' && !v.issues.length) v.issues = ['El Director no explicó el rechazo.'];
     }
+    const fromOpp = a.kind === 'fix' && !!c.db.prepare("SELECT 1 FROM opportunities WHERE site_id = ? AND result LIKE ?").get(c.site.id, `fix batch approval #${a.id}:%`);
     const result = applyVerdict(c.db, a.id, v); out.push(`#${a.id} ${v.verdict} ${v.score}/10`);
+    if (result === 'retry' && a.kind === 'fix' && !fromOpp) {
+      let p: any = {}; try { p = JSON.parse(a.payload_json); } catch { /* no ids */ }
+      const ids = Array.isArray(p.fixed) ? p.fixed.filter((x: unknown): x is number => typeof x === 'number') : [];
+      if (ids.length) { const { runAgent } = await import('./scheduler.ts'); void runAgent(c.db, 'fixer', c.site, null, { ids }); }
+    }
     if (v.verdict === 'reject') await sendAlert(`🧑‍⚖️ Director rechazó ${a.title} (${v.score}/10) en ${hostOf(c.site)}: ${v.issues.slice(0, 3).join(' · ')}${result === 'retry' ? ' (se reintenta con estas correcciones)' : ''}`);
   }
   return out.join('; ');

@@ -707,6 +707,15 @@ export function directorFeedback(db: DatabaseSync, siteId: number, slug: string,
   return issues.length ? `El Director rechazó el borrador anterior (${director.score}/10). Corrige TODO esto:\n- ${issues.join('\n- ')}` : undefined;
 }
 
+export function fixFeedback(db: DatabaseSync, siteId: number): string | undefined {
+  const row = db.prepare("SELECT id, payload_json FROM approvals WHERE site_id = ? AND kind = 'fix' AND status = 'rejected' AND json_extract(payload_json,'$.director.verdict') = 'reject' AND datetime(COALESCE(decided_at, created_at)) >= datetime('now','-3 days') ORDER BY id DESC LIMIT 1").get(siteId) as { id: number; payload_json: string } | undefined;
+  if (!row) return undefined;
+  if (db.prepare("SELECT 1 FROM approvals WHERE site_id = ? AND kind = 'fix' AND id > ? AND (status != 'rejected' OR json_extract(payload_json,'$.director.verdict') IS NOT 'reject')").get(siteId, row.id)) return undefined;
+  const director = JSON.parse(row.payload_json).director;
+  const issues = Array.isArray(director?.issues) ? director.issues.filter((x: unknown): x is string => typeof x === 'string' && !!x.trim()).map((x: string) => x.slice(0, 300)) : [];
+  return issues.length ? `El Director rechazó el lote de correcciones #${row.id} (${director.score}/10). En este intento aplica TODAS sus correcciones; lo que no se pueda arreglar con seguridad (página de producto, dato que no tienes) déjalo fuera y no lo toques:\n- ${issues.join('\n- ')}` : undefined;
+}
+
 async function draftTopic(c: Ctx, topic: Draftable, publishAt: string): Promise<string> {
   const s = startDraft(c, topic, publishAt);
   if (s.merge && topic.improveAction !== 'retitle' && !(topic.improve && !c.args?.reasons)) {
@@ -868,6 +877,7 @@ export const fixerAgent: AgentFn = async (c) => {
     : c.db.prepare(`SELECT ${cols} FROM findings WHERE site_id = ? AND status = 'open' AND severity IN ('critical','warn') ${order} LIMIT 25`).all(c.site.id)) as any[];
   if (!list.length) return ids ? 'those findings are no longer open' : 'no open critical/warn findings';
   if (!ids && (c.db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'fix' AND status = 'pending'").get(c.site.id) as { n: number }).n >= 1) return 'skipped: a fix batch is still waiting for approval';
+  c.priorFailure ??= fixFeedback(c.db, c.site.id);
   const autonomy = (c.db.prepare("SELECT autonomy FROM agent_settings WHERE agent = 'fixer' AND site_id = ?").get(c.site.id) as { autonomy: string } | undefined)?.autonomy ?? 'approve';
   const branch = ids ? `agent/fix-${mxNow().date}-${Date.now().toString(36)}` : `agent/fix-${mxNow().date}`; // a picked batch never overwrites an earlier pending branch
   const wt = prepareWorktree(cfg, branch);
@@ -878,6 +888,7 @@ export const fixerAgent: AgentFn = async (c) => {
 ${JSON.stringify(list)}
 ${ids ? 'El dueño eligió estos hallazgos: corrige TODOS los que se puedan arreglar con seguridad, empezando por los críticos.' : 'Corrige en el código de este repo hasta 5 de ellos, empezando por los críticos.'} Prefiere cambios en contenido (src/content/**). Cambios mínimos, uno por hallazgo, sin refactors. Si un hallazgo no se puede arreglar con seguridad (hace falta dato que no tienes, o toca pagos/checkout/emails/rutas), sáltalo y di por qué. No ejecutes comandos.
 ${cfg.fixRules ?? cfg.rules}
+${c.priorFailure ?? ''}
 Respeta el posicionamiento del brief (no cambies el enfoque de la marca, solo corrige lo técnico/SEO).${audience(c)}
 Responde SOLO con JSON: {"fixed":[ids],"skipped":[{"id":n,"reason":"..."}]}`,
   });

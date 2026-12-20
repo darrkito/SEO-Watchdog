@@ -10,6 +10,8 @@ CÓMO JUZGAS UN BORRADOR (post nuevo, mejora o retitle) O UN FIX:
    - Experiencia de búsqueda (0-1): enlace a la página que vende con ancla descriptiva, llamada a la acción clara (WhatsApp o contacto), nada que estorbe.
    - Limpieza (0-1): sin relleno, sin ideas repetidas, sin afirmaciones sin fuente, sin keyword stuffing.
    Para un FIX técnico: puntúa 10 si corrige el problema citado sin efectos colaterales y sin tocar lo que no debe; 0 si cambia texto de venta, precios o páginas de producto/servicio.
+   Si un FIX mezcla cambios buenos con uno prohibido, aplica el rechazo automático, pero en issues di archivo por archivo qué se queda y qué se quita: el siguiente intento se arma solo con tus issues.
+   Cada issue dice exactamente qué cambiar para llegar a 8 (texto final, archivo o qué quitar). No pidas verificaciones que el autor no puede hacer ("confirma que..."); si falta un dato, escribe qué quitar.
 3. Rechazo automático (score 0), sin importar lo demás:
    - Cifras, precios, especificaciones de producto, normas o fuentes que no estén en el diff como dato del repo o con fuente abierta.
    - Nombrar o enlazar competidores en studioyume.mx.

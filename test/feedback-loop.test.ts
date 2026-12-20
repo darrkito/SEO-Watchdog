@@ -8,7 +8,7 @@ import { rankingUpdates } from '../src/agents/googleupdates.ts';
 import { autoBlockers } from '../src/agents/auto.ts';
 import { changedRecently } from '../src/agents/measuring.ts';
 import { directorPrompt, applyVerdict } from '../src/agents/director.ts';
-import { directorFeedback } from '../src/agents/agents.ts';
+import { directorFeedback, fixFeedback } from '../src/agents/agents.ts';
 import { upsertOpportunity, detect, dispatchTick, resetDispatch, VANITY_GAP } from '../src/agents/company.ts';
 
 function fixture(fn: (db: any, site: any) => void | Promise<void>) {
@@ -19,6 +19,21 @@ function fixture(fn: (db: any, site: any) => void | Promise<void>) {
 }
 const opp = { site_id: 2, expert: 'contenido', kind: 'new_post', subject: 's', hypothesis: 'test', evidence: {}, kpi: 'clicks', impact: 4, confidence: 3, effort: 2, action: 'writer', action_args: { topicId: 1 } };
 const verdict = (issue: string) => ({ verdict: 'reject' as const, score: 4, strengths: [], issues: [issue], top3: [], at: new Date().toISOString() });
+
+test('a rejected scheduled fix batch is retried up to twice', fixture((db) => {
+  const add = (id: number) => db.exec(`INSERT INTO approvals (id,site_id,agent,kind,title,payload_json) VALUES (${id},2,'fixer','fix','Fix','{"fixed":[7]}')`);
+  add(10); assert.equal(applyVerdict(db, 10, verdict('Quita src/data/trailers.ts')), 'retry');
+  add(11); assert.equal(applyVerdict(db, 11, verdict('Sigue mal')), 'retry');
+  add(12); assert.equal(applyVerdict(db, 12, verdict('Sigue mal')), 'rejected');
+}));
+
+test('fixFeedback hands the Director issues to the next fixer run only', fixture((db) => {
+  db.exec(`INSERT INTO approvals (id,site_id,agent,kind,title,payload_json) VALUES (20,2,'fixer','fix','Fix','{}')`);
+  applyVerdict(db, 20, verdict('Quita src/data/trailers.ts'));
+  const fb = fixFeedback(db, 2); assert.ok(fb?.includes('Quita src/data/trailers.ts')); assert.ok(fb?.includes('#20'));
+  db.exec(`INSERT INTO approvals (id,site_id,agent,kind,title,payload_json) VALUES (21,2,'fixer','fix','Fix','{}')`);
+  assert.equal(fixFeedback(db, 2), undefined);
+}));
 
 test('announced updates do not block automatic publishing', fixture((db) => {
   const incident = { service_name: 'Ranking', external_desc: 'Core update', begin: '2026-12-01', updates: [{ text: 'Pre-announced the update' }] };

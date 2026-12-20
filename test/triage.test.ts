@@ -57,7 +57,7 @@ test('director retries a linked fix only once', async () => {
   const { applyVerdict } = await import('../src/agents/director.ts'); const dir = mkdtempSync(join(tmpdir(),'triage-director-')), db = openDb(join(dir,'db'));
   try { db.exec("INSERT INTO sites (id,url) VALUES (1,'https://example.com'); INSERT INTO approvals (id,site_id,agent,kind,title,payload_json) VALUES (1,1,'fixer','fix','fix','{}'),(2,1,'fixer','fix','fix','{}'); INSERT INTO opportunities (site_id,expert,kind,subject,hypothesis,evidence_json,impact,confidence,effort,action,status,result) VALUES (1,'tecnico','win','x','x','{}',1,1,1,'fixer','done','fix batch approval #1: ready')");
     const verdict: any = { verdict:'reject',score:3,issues:['Needs correction'],strengths:[],top3:[],at:new Date().toISOString() };
-    assert.equal(applyVerdict(db,1,verdict),'retry'); assert.equal(applyVerdict(db,2,verdict),'rejected');
+    assert.equal(applyVerdict(db,1,verdict),'retry'); db.exec("UPDATE opportunities SET result='fix batch approval #2: ready'"); assert.equal(applyVerdict(db,2,verdict),'rejected');
   } finally { db.close(); rmSync(dir,{recursive:true,force:true}); }
 });
 test('snoozed new posts do not consume detection slots and skipped dispatch releases throttle', async () => {
