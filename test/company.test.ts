@@ -55,3 +55,13 @@ test('score and priority', () => {
   assert.equal(sitePriority({ url: 'https://www.dizaynseo.com/' }), 1);
   assert.equal(sitePriority({ url: 'https://example.com/' }), 6);
 });
+
+test('seedSettings enables the on-demand improver so the dispatcher can run its tasks', async () => {
+  const { seedSettings, isEnabled } = await import('../src/agents/scheduler.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'company-seed-')), db = openDb(join(dir, 'db'));
+  try {
+    db.exec("INSERT INTO sites (id,url,kind) VALUES (1,'https://luvory.com.mx/','own')");
+    seedSettings(db);
+    assert.equal(isEnabled(db, 'improver', 1), true);
+  } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
+});

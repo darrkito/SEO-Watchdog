@@ -66,8 +66,9 @@ export function agentSites(db: DatabaseSync): Site[] {
 }
 
 export function seedSettings(db: DatabaseSync): void {
+  // improver is on-demand (not in SCHEDULE), but the company dispatcher only runs enabled agents, so it needs its row too
   db.prepare("INSERT OR IGNORE INTO agent_settings (agent, site_id, enabled, autonomy) VALUES ('*', 0, 1, 'approve')").run();
-  for (const s of agentSites(db)) for (const a of ALL_AGENTS.filter((x) => capable(s, x))) db.prepare('INSERT OR IGNORE INTO agent_settings (agent, site_id, enabled, autonomy) VALUES (?, ?, 1, ?)').run(a, s.id, 'approve');
+  for (const s of agentSites(db)) for (const a of [...ALL_AGENTS, 'improver'].filter((x) => capable(s, x))) db.prepare('INSERT OR IGNORE INTO agent_settings (agent, site_id, enabled, autonomy) VALUES (?, ?, 1, ?)').run(a, s.id, 'approve');
   db.prepare("UPDATE agent_runs SET status = 'failed', error = 'interrupted by restart', finished_at = datetime('now') WHERE status = 'running'").run();
 }
 
