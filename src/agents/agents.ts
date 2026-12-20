@@ -391,6 +391,7 @@ Responde SOLO con un arreglo JSON: [{"clusterId":"...","title":"...","slug":"keb
   const trends = await trendsFor(headTerms(clusters, services), opts.country, { db: c.db, max: 5 });
   const ins = c.db.prepare('INSERT OR IGNORE INTO topics (site_id, title, slug, query, action, why, score, segment, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const min = minTopicScore();
+  const crawledPaths = (c.db.prepare('SELECT url FROM pages WHERE site_id = ?').all(c.site.id) as { url: string }[]).flatMap(({ url }) => { try { return [new URL(url).pathname.replace(/\/$/, '')]; } catch { return []; } });
   const candidates: Awaited<ReturnType<typeof verifyQuery>>[] = [], scored: ScoredCandidate[] = [];
   let n = 0;
   for (const t of accepted) {
@@ -402,6 +403,7 @@ Responde SOLO con un arreglo JSON: [{"clusterId":"...","title":"...","slug":"keb
     const reason = topicDropReason(evidence, score, min);
     recordTopicCandidate(c.db, c.site.id, evidence, score, reason); scored.push({ query: t.query, score, reason });
     if (reason) continue;
+    if (t.action.startsWith('merge:') && !crawledPaths.some((path) => path.endsWith(`/${t.action.slice(6)}`))) t.action = 'new';
     if (t.action === 'new') { const slug = coveredQuery(c.db, c.site, t.query); if (slug) t.action = `merge:${slug}`; }
     n += Number(ins.run(c.site.id, t.title, t.slug, t.query, t.action, `${t.why}\n${evidenceLine(evidence)}`, score, segmentOf(`${t.title} ${t.query}`), JSON.stringify(evidence)).changes);
   }
@@ -501,12 +503,20 @@ export const improverAgent: AgentFn = async (c) => {
     why: `${underlying.reasons.join('; ')}${row.impressions ? `. Search Console 28d: ${row.impressions} impresiones, ${row.clicks} clics, posición media ${row.position}` : '. Sin datos de búsqueda aún'}` }, mxNow().date);
 };
 
+export function mergeTargetMissing(cfg: Pick<AgentSite, 'postFiles' | 'wholeFile' | 'twin'>, wt: string, merge: string): boolean {
+  return locatePost(cfg, wt, merge).length === 0;
+}
+
 export function startDraft(c: Ctx, topic: Draftable, publishAt: string) {
   const cfg = c.cfg!;
   // unique per run: a re-run (restart, retry) must never reset the branch of a draft that is still waiting for approval
   const branch = `agent/post-${topic.slug}${topic.improve ? '-' + publishAt : ''}-${Date.now().toString(36)}`;
   const wt = prepareWorktree(cfg, branch);
   const merge = String(topic.action).startsWith('merge:') ? String(topic.action).slice(6) : null;
+  if (merge && mergeTargetMissing(cfg, wt, merge)) {
+    if (topic.id) c.db.prepare("UPDATE topics SET status = 'rejected', why = why || ? WHERE id = ?").run(`\n[writer] merge target "${merge}" not found`, topic.id);
+    throw new Error(`merge target "${merge}" has no post in the repo; fix the topic's action (merge:<existing slug>) or make it new`);
+  }
   if (!cfg.postBrief) throw new Error('this site has no writer brief configured');
   const opts = { slug: merge ?? topic.slug, improve: !!topic.improve, merge };
   const briefBase = cfg.postBrief({ kind: topic.improve ? 'improve' : merge ? 'merge' : 'new', title: topic.title, slug: topic.slug, query: topic.query, why: topic.why, merge, publishAt });

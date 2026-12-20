@@ -1,15 +1,26 @@
 // The agent fleet's guard rails: subscription-only env, schedule math, publish-day math, content lint, drop alert.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.WATCHDOG_DATA = mkdtempSync(join(tmpdir(), 'wd-agents-'));
 const { cleanEnv, claudeEnv, extractJson } = await import('../src/agents/runner.ts');
 const { isDue, SCHEDULE } = await import('../src/agents/scheduler.ts');
-const { executorMode, nextPublishDate, linksOf, linkExists, lintAdded, dropAlert, FORBIDDEN, weeklySummary, makeVerify } = await import('../src/agents/agents.ts');
+const { executorMode, nextPublishDate, linksOf, linkExists, lintAdded, dropAlert, FORBIDDEN, weeklySummary, makeVerify, mergeTargetMissing } = await import('../src/agents/agents.ts');
 const { openDb } = await import('../src/db.ts');
+
+test('merge target must exist in the worktree', () => {
+  const wt = mkdtempSync(join(tmpdir(), 'wd-merge-'));
+  try {
+    mkdirSync(join(wt, 'content/blog'), { recursive: true });
+    writeFileSync(join(wt, 'content/blog/existing.mdx'), 'post');
+    const cfg = { postFiles: (slug: string) => [`content/blog/${slug}.mdx`], wholeFile: true };
+    assert.equal(mergeTargetMissing(cfg, wt, 'existing'), false);
+    assert.equal(mergeTargetMissing(cfg, wt, 'missing'), true);
+  } finally { rmSync(wt, { recursive: true, force: true }); }
+});
 
 test('post-edit errors retain the end of long stderr', () => {
   const stderr = 'x'.repeat(4973) + 'Traceback ... NameError: boom';
