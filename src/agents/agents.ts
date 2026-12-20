@@ -948,6 +948,10 @@ export function pushAndVerify(cfg: AgentSite, _urls: string[], post?: PostOpts):
   syncOwnerCheckout(cfg);
 }
 
+export function finalStatus(kind: string, cfg: { deployHint?: string; deployCmd?: unknown }, liveChecked: boolean): 'published' | 'approved' {
+  return kind === 'fix' && !!cfg.deployHint && !cfg.deployCmd && !liveChecked ? 'approved' : 'published';
+}
+
 /** Runs cfg.deployCmd after a push to main. Never throws: returns a short status for the approval note. The token only goes to the child env and is redacted from every message. */
 export async function deployAfterPush(cfg: AgentSite, run: typeof execFile = execFile): Promise<string> {
   if (!cfg.deployCmd) return '';
@@ -1148,20 +1152,23 @@ export async function publish(db: DatabaseSync, approvalId: number): Promise<str
     // so the live check, IndexNow and the final status run detached. A restart before it finishes simply repeats it (the push is a no-op).
     void (async () => {
       let note = 'pushed';
+      let liveChecked = false;
       try {
         const dep = await deployAfterPush(cfg);
         if (p.urls?.length) {
           const mins = cfg.liveTimeoutMin ?? 15;
           const live = await waitLive(p.urls.slice(0, 1), p.marker, mins * 60_000, mins > 15 ? 120_000 : 30_000); // the ES page carries the marker; EN follows the same deploy
+          liveChecked = live;
           note = live ? 'live (200)' : `pushed, but not live after ${mins >= 120 ? Math.round(mins / 60) + ' h' : mins + ' min'}: ${cfg.deployHint ?? 'check Vercel'}`;
           if (live && cfg.indexnow) { try { sh(cfg.worktree, cfg.indexnow[0], [...cfg.indexnow.slice(1), ...p.urls]); note += ', IndexNow sent'; } catch (e) { note += `, IndexNow failed: ${String(e).slice(0, 120)}`; } }
           if (live && cfg.indexnowKey) { try { note += `, ${await submitIndexNow(cfg, p.urls)}`; } catch (e) { note += `, IndexNow failed: ${String(e).slice(0, 120)}`; } }
         }
-        note = (dep ? dep + '; ' : '') + note;
-        db.prepare("UPDATE approvals SET status = 'published', note = CASE WHEN note LIKE '%published by auto mode%' THEN ? || ' · published by auto mode' ELSE ? END, decided_at = datetime('now') WHERE id = ?").run(note, note, a.id);
-        if (p.topicId) db.prepare("UPDATE topics SET status = 'published' WHERE id = ?").run(p.topicId);
+        const status = finalStatus(a.kind, cfg, liveChecked);
+        note = (dep ? dep + '; ' : '') + (status === 'approved' ? 'pushed to main, NOT live yet: ' + cfg.deployHint : note);
+        db.prepare("UPDATE approvals SET status = ?, note = CASE WHEN note LIKE '%published by auto mode%' THEN ? || ' · published by auto mode' ELSE ? END, decided_at = datetime('now') WHERE id = ?").run(status, note, note, a.id);
+        if (status === 'published' && p.topicId) db.prepare("UPDATE topics SET status = 'published' WHERE id = ?").run(p.topicId);
         console.log(`[publish #${a.id}] ${note}`);
-        await sendAlert(`✅ Publicado: ${a.title} (${note})`);
+        await sendAlert(status === 'approved' ? `📤 Subido, falta publicar: ${a.title} (${note})` : `✅ Publicado: ${a.title} (${note})`);
       } catch (e) { console.error(`[publish #${a.id}] finalize failed:`, e); }
     })();
     return 'pushed';
