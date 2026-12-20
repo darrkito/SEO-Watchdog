@@ -37,6 +37,8 @@ export type AgentSite = {
   typecheck: string[];   // command that must pass before anything is committed or pushed
   orderPaths?: string[]; // paths a hybrid work order may touch (the files the model-less steps generate are not listed here)
   fixPaths?: string[];
+  sellingSeoPaths?: string[]; // owner-authorized: only SEO title, meta description and existing FAQ text may change in these files
+  sellingSeoLocked?: string[];
   derivedPaths?: string[];
   unionPaths?: string[]; // append-only content files where two drafts add entries at the same spot
   contentPaths: string[]; // paths a post/fix may touch; a trailing * means "starts with"; anything else is refused
@@ -152,6 +154,9 @@ export const AGENT_SITES: Record<string, AgentSite> = {
 // Luvory deploys from Lovable: a push to main is NOT enough to go live (2026-10-02: production stayed on the old build two days after a push, until the
 // owner pressed Publish). So the live check waits long, and the alert says what the owner has to do.
 AGENT_SITES['luvory.com.mx'] = {
+  sellingSeoLocked: ['Royal', 'Elite', 'Prestige', '5W', 'Zapata', 'Básico', 'Basico'],
+  // owner 2026-12-20: SEO title/description/FAQ text only; calculator excluded (title measured until 2027-01-26)
+  sellingSeoPaths: ['src/pages/Remolques.tsx', 'src/data/trailers.ts', 'src/data/destinations.ts'],
   checkLinks: true,
   neverWrite: [
     "Medidas, capacidades, cifras técnicas o listas de especificaciones de remolques o baños escritas a mano: solo las que estén literalmente en los archivos de datos del repo; si no, se quitan.",

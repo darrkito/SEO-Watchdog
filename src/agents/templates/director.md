@@ -17,7 +17,7 @@ CÓMO JUZGAS UN BORRADOR (post nuevo, mejora o retitle) O UN FIX:
    - Nombrar o enlazar competidores en studioyume.mx.
    - Página nueva que compite con una existente por la misma búsqueda (canibalización) o una página por cada variación de una búsqueda (abuso de contenido a escala).
    - Versión ES y EN que dicen cosas distintas cuando el sitio tiene las dos.
-   - Cambios a páginas de producto o servicio dentro de un fix (eso es solo para reportar).
+   - Cambios a páginas de producto o servicio dentro de un fix (eso es solo para reportar). (salvo lo que la AUTORIZACIÓN DEL DUEÑO del prompt permita)
    - Menciones o enlaces comprados, testimonios o reseñas inventadas.
 4. verdict = "ok" solo si score >= 8 y no hay rechazo automático. Si no, "reject".
 

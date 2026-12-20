@@ -24,7 +24,7 @@ export function parseVerdict(text: string): Verdict {
   const strings = (v: unknown, cap: number): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, cap) : [];
   return { verdict: j.verdict === 'ok' && score >= PASS_SCORE ? 'ok' : 'reject', score, strengths: strings(j.strengths, 3), issues: strings(j.issues, 8), top3: strings(j.top3, 3), at: new Date().toISOString() };
 }
-export function directorPrompt(site: Site, a: { kind: string; title: string; payload_json: string; diff: string }, brief: string, derived: string[] = [], today = mxNow().date): string {
+export function directorPrompt(site: Site, a: { kind: string; title: string; payload_json: string; diff: string }, brief: string, derived: string[] = [], today = mxNow().date, sellingSeoPaths: string[] = []): string {
   let p: any; try { p = JSON.parse(a.payload_json) ?? {}; } catch { p = {}; }
   const { diff, removed } = stripDerived(a.diff, derived);
   let ordered = diff.split(/(?=^diff --git )/m).sort((a, b) => Number(/^diff --git a\/\S*\bsitemap\.xml /m.test(a)) - Number(/^diff --git a\/\S*\bsitemap\.xml /m.test(b))).join('');
@@ -32,7 +32,7 @@ export function directorPrompt(site: Site, a: { kind: string; title: string; pay
   const omitted = Math.max(0, ordered.length - 60000);
   const shown = ordered.slice(0, 60000) + (omitted ? `\n[diff cortado: faltan ${omitted} caracteres; no rechaces por lo que no se ve]` : '');
   const type = a.kind === 'post' ? (a.title.startsWith('New post: ') ? 'post nuevo' : 'actualización de un post existente') : 'cambio';
-  return `${RUBRIC}\n\nSITIO: ${site.url}\nTIPO: ${a.kind} (${type})\nTÍTULO: ${a.title.replace(/^(New post|Update|Improve): /, '')}\nCONSULTA PRINCIPAL: ${p.query ?? p.slug ?? ''}\n${brief}\nHOY: ${today}. La fecha de publicación la pone el código al publicar: no la juzgues.${removed.length ? `\nArchivos generados que no se muestran: ${removed.join(', ').slice(0, 400)}` : ''}\nDIFF (lo que se publicaría):\n${shown}`;
+  return `${RUBRIC}\n\nSITIO: ${site.url}\nTIPO: ${a.kind} (${type})\nTÍTULO: ${a.title.replace(/^(New post|Update|Improve): /, '')}\nCONSULTA PRINCIPAL: ${p.query ?? p.slug ?? ''}\n${brief}\nHOY: ${today}. La fecha de publicación la pone el código al publicar: no la juzgues.${removed.length ? `\nArchivos generados que no se muestran: ${removed.join(', ').slice(0, 400)}` : ''}${sellingSeoPaths.some((f) => a.diff.includes('a/' + f)) ? `\nAUTORIZACIÓN DEL DUEÑO (2026-12-20): en ${sellingSeoPaths.join(', ')} este fix puede cambiar SOLO el title SEO, la meta description y el texto de preguntas frecuentes existentes de páginas de venta. El código ya comprobó que nada más cambió. NO apliques el rechazo automático por tocar página de producto; juzga si responde mejor la búsqueda con datos del repo. Sigue siendo 0 si inventa precios, capacidades o especificaciones, o si promete posiciones o resultados.` : ''}\nDIFF (lo que se publicaría):\n${shown}`;
 }
 export function applyVerdict(db: DatabaseSync, approvalId: number, v: Verdict): 'ok' | 'retry' | 'rejected' {
   const a = db.prepare('SELECT * FROM approvals WHERE id = ?').get(approvalId) as any;
@@ -60,7 +60,7 @@ export const directorAgent: AgentFn = async (c) => {
   if (!rows.length) return 'nothing to review';
   const out: string[] = [];
   for (const a of rows) {
-    const prompt = directorPrompt(c.site, a, audience(c), c.cfg?.derivedPaths ?? []);
+    const prompt = directorPrompt(c.site, a, audience(c), c.cfg?.derivedPaths ?? [], undefined, c.cfg?.sellingSeoPaths ?? []);
     const review = (prompt: string) => ask(c, { role: 'director', cwd: tmpdir(), tools: ['WebSearch', 'WebFetch'], maxTurns: 8, timeoutMs: 900_000, prompt });
     let v: Verdict; try { v = parseVerdict(await review(prompt)); } catch { v = { verdict: 'reject', score: 0, strengths: [], issues: ['El Director no devolvió un veredicto legible.'], top3: [], at: new Date().toISOString() }; }
     if (v.verdict === 'reject' && !v.issues.length) {

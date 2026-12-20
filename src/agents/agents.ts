@@ -770,6 +770,19 @@ export function noFixChanges(wt: string, meta: { fixed?: unknown; skipped?: unkn
   const reasons = Array.isArray(meta.skipped) ? meta.skipped.map((s) => typeof s?.reason === 'string' ? s.reason : '').filter(Boolean).join('; ').slice(0, 200) : '';
   return `no changes: ${reasons || 'no findings fixed'}`;
 }
+export function sellingSeoViolation(path: string, before: string, after: string, locked: string[] = []): string | null {
+  const lockRe = locked.length ? new RegExp(`\\d+(?:[.,]\\d+)*|\\b(?:${locked.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'gi') : /\d+(?:[.,]\d+)*/g;
+  const nums = (v: string) => (v.match(lockRe) ?? []).map((t) => t.toLowerCase()).join(',');
+  const norm = (s: string) => s
+    .replace(/("?)title\1(\s*:\s*)"((?:[^"\\]|\\.)*\| Luvory)"/g, (_m, q, sep, v) => `${q}title${q}${sep}"<seo:${nums(v)}>"`)
+    .replace(/("?)(description|q|a)\1(\s*:\s*)"((?:[^"\\]|\\.)*)"/g, (_m, q, k, sep, v) => `${q}${k}${q}${sep}"<text:${nums(v)}>"`);
+  return norm(before) === norm(after) ? null : `${path}: only the wording of the SEO title (ending in "| Luvory"), the meta description and existing FAQ questions/answers may change, and every number and model name in them must stay exactly the same; revert every other change`;
+}
+export function sellingSeoCheck(cfg: AgentSite, wt: string): string[] {
+  return changedFiles(wt).filter((f) => (cfg.sellingSeoPaths ?? []).includes(f)).map((f) =>
+    sellingSeoViolation(f, git(wt, 'show', 'HEAD:' + f), readFileSync(join(wt, f), 'utf8'), cfg.sellingSeoLocked ?? [])
+  ).filter((message): message is string => message !== null);
+}
 function rebuildFix(cfg: AgentSite, wt: string): string | null {
   if (!cfg.regenerateFrom || !cfg.postEdit) return null;
   try { cfg.postEdit(wt, { slug: '', improve: false, merge: null }); return null; }
@@ -802,6 +815,7 @@ export async function fixerHybridText(c: Ctx, o: { cfg: AgentSite; wt: string; l
     verify: () => {
       const bad = changedFiles(o.wt).filter((f) => !pathAllowed(o.cfg.derivedPaths ?? [], f) && (FORBIDDEN.test(f) || (o.cfg.fixPaths && !pathAllowed(o.cfg.fixPaths, f))));
       if (bad.length) return `forbidden files were changed, revert them: ${bad.join(', ')}`;
+      const seo = sellingSeoCheck(o.cfg, o.wt); if (seo.length) return seo.join('; ');
       const err = rebuildFix(o.cfg, o.wt);
       return err ?? typecheck(o.cfg);
     },
@@ -900,9 +914,10 @@ Responde SOLO con JSON: {"fixed":[ids],"skipped":[{"id":n,"reason":"..."}]}`,
   const forbidden = files.filter((f) => !pathAllowed(cfg.derivedPaths ?? [], f) && (FORBIDDEN.test(f) || (cfg.fixPaths && !pathAllowed(cfg.fixPaths, f))));
   const rebuild = forbidden.length ? null : rebuildFix(cfg, wt);
   files = changedFiles(wt);
+  const seo = sellingSeoCheck(cfg, wt);
   const diff = git(wt, 'diff', '--cached');
   const err = rebuild ?? typecheck(cfg), lint = lintAdded(diff, cfg.lintPaths, cfg.derivedPaths);
-  if (forbidden.length || err || lint.length) { git(wt, 'reset', '--hard'); throw new Error(`fix rejected by checks: ${[...forbidden.map((f) => `forbidden ${f}`), err ? `typecheck ${err.slice(0, 200)}` : '', ...lint].filter(Boolean).join('; ')}`); }
+  if (forbidden.length || err || lint.length || seo.length) { git(wt, 'reset', '--hard'); throw new Error(`fix rejected by checks: ${[...forbidden.map((f) => `forbidden ${f}`), err ? `typecheck ${err.slice(0, 200)}` : '', ...lint, ...seo].filter(Boolean).join('; ')}`); }
   commit(wt, `seo(fix): ${meta.fixed?.length ?? files.length} watchdog findings\n\nFindings: ${(meta.fixed ?? []).join(', ')}`);
   const held = holdBackDraftConflicts(c.db, c.site.id, cfg);
   if (files.every((f) => held.includes(f))) return `no changes: held back, a draft is waiting on ${held.join(', ')}`;
