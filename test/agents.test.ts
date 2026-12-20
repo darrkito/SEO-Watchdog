@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 process.env.WATCHDOG_DATA = mkdtempSync(join(tmpdir(), 'wd-agents-'));
 const { cleanEnv, claudeEnv, extractJson } = await import('../src/agents/runner.ts');
-const { isDue, SCHEDULE } = await import('../src/agents/scheduler.ts');
+const { isDue, SCHEDULE, UNAVAILABLE } = await import('../src/agents/scheduler.ts');
 const { executorMode, nextPublishDate, linksOf, linkExists, lintAdded, dropAlert, FORBIDDEN, weeklySummary, makeVerify, mergeTargetMissing } = await import('../src/agents/agents.ts');
 const { openDb } = await import('../src/db.ts');
 
@@ -53,17 +53,29 @@ test('extractJson reads fenced and bare replies', () => {
 });
 
 test('slots: retry after 30 and 120 minutes, stop after 3 failures or 10 hours', () => {
-  const e = { days: [1], at: '06:30' }, none = { ok: false, failed: 0, lastAtMs: null }, t = 1_000_000_000_000;
+  const e = { days: [1], at: '06:30' }, none = { ok: false, failed: 0, lastAtMs: null, limited: false }, t = 1_000_000_000_000;
   assert.equal(isDue(e, { hm: '06:29', dow: 1 }, none, t), false);
   assert.equal(isDue(e, { hm: '06:30', dow: 1 }, none, t), true);
   assert.equal(isDue(e, { hm: '07:00', dow: 2 }, none, t), false);
   assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ...none, ok: true }, t), false);
-  assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ok: false, failed: 1, lastAtMs: t - 10 * 60_000 }, t), false);
-  assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ok: false, failed: 1, lastAtMs: t - 31 * 60_000 }, t), true);
-  assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ok: false, failed: 2, lastAtMs: t - 99 * 60_000 }, t), false);
-  assert.equal(isDue(e, { hm: '09:00', dow: 1 }, { ok: false, failed: 2, lastAtMs: t - 120 * 60_000 }, t), true);
-  assert.equal(isDue(e, { hm: '09:00', dow: 1 }, { ok: false, failed: 3, lastAtMs: t - 121 * 60_000 }, t), false);
+  assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ...none, failed: 1, lastAtMs: t - 10 * 60_000 }, t), false);
+  assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ...none, failed: 1, lastAtMs: t - 31 * 60_000 }, t), true);
+  assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ...none, failed: 2, lastAtMs: t - 99 * 60_000 }, t), false);
+  assert.equal(isDue(e, { hm: '09:00', dow: 1 }, { ...none, failed: 2, lastAtMs: t - 120 * 60_000 }, t), true);
+  assert.equal(isDue(e, { hm: '09:00', dow: 1 }, { ...none, failed: 3, lastAtMs: t - 121 * 60_000 }, t), false);
   assert.equal(isDue(e, { hm: '16:31', dow: 1 }, none, t), false);
+});
+
+test('outage messages are recognized without masking ordinary failures', () => {
+  for (const message of ['claude auth status failed: Command failed: claude auth status', "You've hit your 5-hour limit · resets 12:20pm", 'ssh: connect to host github.com port 22: No route to host']) assert.match(message, UNAVAILABLE);
+  assert.doesNotMatch('not approved after 3 rounds: check: ...', UNAVAILABLE);
+});
+
+test('limited slots remain due after ten hours on the same day', () => {
+  const t = 1_000_000_000_000, e = { days: [1], at: '08:00' }, now = { hm: '20:30', dow: 1 };
+  const h = { ok: false, failed: 0, lastAtMs: t - 40 * 60_000, limited: true };
+  assert.equal(isDue(e, now, h, t), true);
+  assert.equal(isDue(e, now, { ...h, limited: false }, t), false);
 });
 
 test('writer drafts Sunday and Tuesday night for Monday and Wednesday', () => {

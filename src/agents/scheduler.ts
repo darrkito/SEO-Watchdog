@@ -42,12 +42,14 @@ export function serial<T>(job: () => Promise<T>): Promise<T> {
   return p;
 }
 
-export type Hist = { ok: boolean; failed: number; lastAtMs: number | null };
-/** Due = today's slot time has passed (within 10 h), not done, and retry delays and failure limit allow another attempt. */
+export const UNAVAILABLE = /claude auth status failed|spawnSync claude ENOENT|usage limit|hit your .{0,20}limit|No route to host|Could not resolve host|ENETUNREACH|ETIMEDOUT|ECONNRESET|EAI_AGAIN/i;
+
+export type Hist = { ok: boolean; failed: number; lastAtMs: number | null; limited: boolean };
+/** Due = today's slot time has passed, not done, and retry delays and failure limit allow another attempt. */
 export function isDue(e: { days: number[]; at: string }, now: { hm: string; dow: number }, h: Hist, nowMs = Date.now()): boolean {
   if (!e.days.includes(now.dow) || now.hm < e.at || h.ok || h.failed >= 3) return false;
   const [hh, mm] = e.at.split(':').map(Number), [nh, nm] = now.hm.split(':').map(Number);
-  if (nh * 60 + nm - (hh * 60 + mm) > 600) return false;
+  if (!h.limited && nh * 60 + nm - (hh * 60 + mm) > 600) return false;
   const wait = h.failed >= 2 ? 120 : 30;
   return h.lastAtMs == null || nowMs - h.lastAtMs >= wait * 60_000;
 }
@@ -110,7 +112,7 @@ export function runAgent(db: DatabaseSync, agent: string, site: Site, slot: stri
     status = 'ok';
     let output = '', error: string | null = null;
     try { ctx.progress('working'); output = await agentFn(agent)(ctx); }
-    catch (e) { status = e instanceof LimitError ? 'limited' : 'failed'; error = String((e as Error).message ?? e).slice(0, 1000); }
+    catch (e) { status = e instanceof LimitError || UNAVAILABLE.test(String((e as Error)?.message ?? e)) ? 'limited' : 'failed'; error = String((e as Error)?.message ?? e).slice(0, 1000); }
     db.prepare("UPDATE agent_runs SET finished_at = datetime('now'), status = ?, tokens_in = ?, tokens_out = ?, cost_usd = ?, output = ?, error = ? WHERE id = ?")
       .run(status, ctx.usage.reduce((a, u) => a + u.tokensIn, 0), ctx.usage.reduce((a, u) => a + u.tokensOut, 0), ctx.usage.reduce((a, u) => a + u.costUsd, 0), output.slice(0, 20_000), error, id);
     retry = slot === null && status === 'failed' && (q?.attempts ?? 0) < MAX_AUTO_ATTEMPTS && !(q && q.attempts > 1 && q.last_error !== null && error !== null && failureSignature(q.last_error) === failureSignature(error));
@@ -138,10 +140,10 @@ export function tick(db: DatabaseSync, now = mxNow(), nowMs = Date.now()): void 
   for (const site of agentSites(db)) for (const e of SCHEDULE) {
     if (!capable(site, e.agent) || !isEnabled(db, e.agent, site.id)) continue;
     const slot = `${e.agent}:${now.date}:${e.at}`;
-    const rows = db.prepare('SELECT status, started_at FROM agent_runs WHERE agent = ? AND site_id = ? AND slot = ?').all(e.agent, site.id, slot) as { status: string; started_at: string }[];
+    const rows = db.prepare('SELECT status, started_at FROM agent_runs WHERE agent = ? AND site_id = ? AND slot = ? ORDER BY started_at DESC, id DESC').all(e.agent, site.id, slot) as { status: string; started_at: string }[];
     if (rows.some((r) => r.status === 'running')) continue;
     const h: Hist = { ok: rows.some((r) => r.status === 'ok'), failed: rows.filter((r) => r.status === 'failed').length,
-      lastAtMs: rows.length ? Math.max(...rows.map((r) => Date.parse(r.started_at.replace(' ', 'T') + 'Z'))) : null };
+      lastAtMs: rows.length ? Date.parse(rows[0].started_at.replace(' ', 'T') + 'Z') : null, limited: rows[0]?.status === 'limited' };
     if (isDue(e, now, h, nowMs)) void runAgent(db, e.agent, site, slot);
   }
 }
