@@ -1,3 +1,22 @@
+# Continue here (updated 2026-12-20): Director feedback loop, autonomy, wait-for-Claude
+
+## State on 2026-12-20
+- **Director retry (C11 d308414):** rejected fix batches go back to the fixer with the Director's file-by-file issues (scheduled fixes: up to 3 rejections per site in 3 days). Pass rate had been 1/10 for fixes.
+- **"Published" means live (C12 ca5c692):** sites with `deployHint` and no live check (Luvory/Lovable) stay `approved` with note "pushed to main, NOT live yet" until verified.
+- **Luvory selling pages (C13 938bade, C14 ff8ca17):** agents may change only SEO title, meta description and existing FAQ text on `sellingSeoPaths`; figures and model names may be reworded/dropped, never added. Calculator excluded until 2027-01-26.
+- **Improver was never dispatched (3dc6956):** on-demand agents need an agent_settings row; seedSettings now seeds improver.
+- **Autonomy (C15 c70dcb9):** daily fixer also takes info findings (not links.*/task.*); `findings.fixer_skipped_at` = 14-day cooldown for findings the fixer judged unfixable by rule; legal pages never get links.few_contextual; scheduled agents get a 3rd try (30 min, then 120 min).
+- **Never fail for lack of Claude (owner rule; 0369b10 + C17 a9ac309):** Director rethrows LimitError (draft stays pending); scheduler `UNAVAILABLE` regex (claude auth status, ENOENT, usage limit, network) marks runs `limited` = queued and resumed after the reset; limited scheduled slots retry until end of day.
+- **Writer merge target (C16 37c36ab):** missing merge target post fails at once and rejects the topic; researcher turns merge into new when the slug is not a crawled page.
+- **UI (W1 064a71a, 8904a93):** operator pages use the client report-card look; agent labels for board/authority/explorer.
+
+## Open
+- ~12-27: recheck Director pass rate; /remolques CTR from 2027-01-17.
+- blockchains #910/#914 (17 posts) may be resent from 2027-01-18 (6-week rule); topic 307 target measuring until 2027-01-18.
+- Luvory owner: photos and real cases (opp 120).
+
+---
+
 # Continue here (updated 2026-10-29): hybrid fleet is LIVE
 
 **Read first:** `PLAN-hybrid.md` (design), `docs/FIX-LIST-2026-10-29.md` (audit), `docs/TOKEN-AUDIT-2026-10-29.md` (Anthropic-token work and measured results). The older 4a text below is history.
