@@ -109,7 +109,7 @@ export function crossRules(pages: Map<string, CrawledPage>, { hasSitemap, comple
     for (const [key, p] of pages) if (p.inSitemap && isIndexable(p.ex) && !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(path(p.ex.url))) {
       const count = contextual.get(key)?.size ?? 0;
       if (!incoming.get(key)?.size) out.push({ rule: 'links.orphan', severity: 'info', subject: p.ex.url, message: 'No other crawled page links to this page' });
-      else if (count < 2) out.push({ rule: 'links.few_contextual', severity: 'info', subject: p.ex.url, message: `${count} other page(s) link to this page from content` });
+      else if (count < 2 && !/^(privacidad|privacy|privacy-policy|politica-de-privacidad|aviso-de-privacidad|terminos|terminos-y-condiciones|terms|terms-and-conditions|terms-of-service|cookies|cookie-policy|legal)$/i.test(path(p.ex.url).replace(/\/$/, '').split('/').at(-1) ?? '')) out.push({ rule: 'links.few_contextual', severity: 'info', subject: p.ex.url, message: `${count} other page(s) link to this page from content` });
     }
   }
   return dedupe(out);

@@ -41,6 +41,18 @@ test('content links and complete crawl link findings', () => {
   assert.ok(f.every((x) => x.severity === 'info'));
 });
 
+test('legal pages do not get few contextual link findings', () => {
+  const names = ['privacidad', 'privacy', 'privacy-policy', 'politica-de-privacidad', 'aviso-de-privacidad', 'terminos', 'terminos-y-condiciones', 'terms', 'terms-and-conditions', 'terms-of-service', 'cookies', 'cookie-policy', 'legal'];
+  const urls = [...names.map((name) => `https://a.com/en/${name.toUpperCase()}/`), 'https://a.com/en/normal', 'https://a.com/en/legal-orphan'];
+  const home = page('https://a.com/', `<nav>${urls.slice(0, -1).map((url) => `<a href="${url}">link</a>`).join('')}</nav>`);
+  const entries = [home, ...urls.map((url) => page(url, '<main>page</main>'))];
+  const pages = new Map(entries.map((ex) => [ex.url.replace(/\/$/, ''), { ex, inSitemap: true }]));
+  const findings = crossRules(pages, { hasSitemap: true, complete: true });
+  for (const url of urls.slice(0, names.length)) assert.ok(!findings.some((f) => f.rule === 'links.few_contextual' && f.subject === url), url);
+  assert.ok(findings.some((f) => f.rule === 'links.few_contextual' && f.subject === urls[names.length] && f.message.startsWith('0 ')));
+  assert.ok(findings.some((f) => f.rule === 'links.orphan' && f.subject === urls.at(-1)));
+});
+
 test('incomplete crawls preserve stale link findings even for recrawled pages', () => {
   const cur = new Map([['https://a.com/p', 200]]), finding = { rule_id: 'links.orphan', subject: 'https://a.com/p' };
   assert.equal(canResolve(finding, cur, false), false);

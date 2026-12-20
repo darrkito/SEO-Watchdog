@@ -41,7 +41,7 @@ test('extractJson reads fenced and bare replies', () => {
   assert.throws(() => extractJson('sin json'));
 });
 
-test('slots: not before the time, once when done, retried after 30 min, abandoned after 2 failures, expired after 10 h', () => {
+test('slots: retry after 30 and 120 minutes, stop after 3 failures or 10 hours', () => {
   const e = { days: [1], at: '06:30' }, none = { ok: false, failed: 0, lastAtMs: null }, t = 1_000_000_000_000;
   assert.equal(isDue(e, { hm: '06:29', dow: 1 }, none, t), false);
   assert.equal(isDue(e, { hm: '06:30', dow: 1 }, none, t), true);
@@ -50,6 +50,8 @@ test('slots: not before the time, once when done, retried after 30 min, abandone
   assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ok: false, failed: 1, lastAtMs: t - 10 * 60_000 }, t), false);
   assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ok: false, failed: 1, lastAtMs: t - 31 * 60_000 }, t), true);
   assert.equal(isDue(e, { hm: '07:00', dow: 1 }, { ok: false, failed: 2, lastAtMs: t - 99 * 60_000 }, t), false);
+  assert.equal(isDue(e, { hm: '09:00', dow: 1 }, { ok: false, failed: 2, lastAtMs: t - 120 * 60_000 }, t), true);
+  assert.equal(isDue(e, { hm: '09:00', dow: 1 }, { ok: false, failed: 3, lastAtMs: t - 121 * 60_000 }, t), false);
   assert.equal(isDue(e, { hm: '16:31', dow: 1 }, none, t), false);
 });
 
@@ -378,4 +380,20 @@ test('fix all includes info and excludes decisions', async () => {
   const { AGENT_SKIPS } = await import('../src/catalog.ts');
   const rows = [{ rule_id: 'links.orphan', severity: 'info' }, ...AGENT_SKIPS.map((rule_id) => ({ rule_id, severity: 'warn' }))];
   assert.deepEqual(fixableFindings(rows), [rows[0]]);
+});
+
+test('scheduled fixer selects eligible findings and respects skipped cooldown', async () => {
+  const { scheduledFixList } = await import('../src/agents/agents.ts');
+  const { AGENT_SKIPS } = await import('../src/catalog.ts');
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO sites (id, url) VALUES (1, 'https://x.example/')").run();
+  const add = db.prepare('INSERT INTO findings (site_id, rule_id, subject, severity, message, fixer_skipped_at) VALUES (1, ?, ?, ?, ?, ?)');
+  add.run('title.long', '/eligible', 'info', '', null);
+  add.run('links.few_contextual', '/links', 'info', '', null);
+  add.run('title.missing', '/warn', 'warn', '', null);
+  add.run('title.long', '/skipped', 'info', '', new Date().toISOString());
+  add.run('task.example', '/task', 'info', '', null);
+  add.run(AGENT_SKIPS[0], '/excluded', 'warn', '', null);
+  assert.deepEqual(scheduledFixList(db, 1).map((row) => row.subject), ['/warn', '/eligible']);
+  db.close();
 });

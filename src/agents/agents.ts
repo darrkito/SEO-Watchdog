@@ -903,15 +903,20 @@ export async function fixerHybridText(c: Ctx, o: { cfg: AgentSite; wt: string; l
   return JSON.stringify({ fixed: [], skipped: [] });
 }
 
+const fixCols = 'id, rule_id, severity, subject, message', fixOrder = "ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, id";
+
+export function scheduledFixList(db: DatabaseSync, siteId: number): any[] {
+  return db.prepare(`SELECT ${fixCols} FROM findings WHERE site_id = ? AND status = 'open' AND rule_id NOT IN (${AGENT_SKIPS.map(() => '?').join(',')}) AND (severity IN ('critical','warn') OR (severity = 'info' AND rule_id NOT LIKE 'links.%' AND rule_id NOT LIKE 'task.%')) AND (fixer_skipped_at IS NULL OR fixer_skipped_at < datetime('now','-14 days')) ${fixOrder} LIMIT 25`).all(siteId, ...AGENT_SKIPS);
+}
+
 export const fixerAgent: AgentFn = async (c) => {
   if (!c.cfg) throw new Error('no agent config for this site');
   const cfg = c.cfg;
   const ids = c.args?.ids; // set when the owner picked findings in the dashboard ("Fix now"); the scheduled run takes the worst 25
-  const cols = 'id, rule_id, severity, subject, message', order = "ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, id";
   const list = (ids?.length
-    ? c.db.prepare(`SELECT ${cols} FROM findings WHERE site_id = ? AND status = 'open' AND rule_id NOT IN (${AGENT_SKIPS.map(() => '?').join(',')}) AND id IN (${ids.map(() => '?').join(',')}) ${order} LIMIT 40`).all(c.site.id, ...AGENT_SKIPS, ...ids)
-    : c.db.prepare(`SELECT ${cols} FROM findings WHERE site_id = ? AND status = 'open' AND severity IN ('critical','warn') ${order} LIMIT 25`).all(c.site.id)) as any[];
-  if (!list.length) return ids ? 'those findings are no longer open' : 'no open critical/warn findings';
+    ? c.db.prepare(`SELECT ${fixCols} FROM findings WHERE site_id = ? AND status = 'open' AND rule_id NOT IN (${AGENT_SKIPS.map(() => '?').join(',')}) AND id IN (${ids.map(() => '?').join(',')}) ${fixOrder} LIMIT 40`).all(c.site.id, ...AGENT_SKIPS, ...ids)
+    : scheduledFixList(c.db, c.site.id)) as any[];
+  if (!list.length) return ids ? 'those findings are no longer open' : 'nothing the fixer can take right now';
   if (!ids && (c.db.prepare("SELECT COUNT(*) n FROM approvals WHERE site_id = ? AND kind = 'fix' AND status = 'pending'").get(c.site.id) as { n: number }).n >= 1) return 'skipped: a fix batch is still waiting for approval';
   c.priorFailure ??= fixFeedback(c.db, c.site.id);
   const autonomy = (c.db.prepare("SELECT autonomy FROM agent_settings WHERE agent = 'fixer' AND site_id = ?").get(c.site.id) as { autonomy: string } | undefined)?.autonomy ?? 'approve';
@@ -929,6 +934,10 @@ Respeta el posicionamiento del brief (no cambies el enfoque de la marca, solo co
 Responde SOLO con JSON: {"fixed":[ids],"skipped":[{"id":n,"reason":"..."}]}`,
   });
   const meta = (() => { try { return extractJson<{ fixed?: number[]; skipped?: unknown[] }>(text); } catch { return {} as { fixed?: number[]; skipped?: unknown[] }; } })();
+  if (Array.isArray(meta.skipped)) for (const entry of meta.skipped) {
+    if (entry && typeof entry === 'object' && 'id' in entry && typeof entry.id === 'number' && list.some((finding) => finding.id === entry.id))
+      c.db.prepare("UPDATE findings SET fixer_skipped_at = datetime('now') WHERE id = ? AND site_id = ?").run(entry.id, c.site.id);
+  }
   let files = changedFiles(wt);
   const noChanges = noFixChanges(wt, meta);
   if (noChanges) return noChanges;

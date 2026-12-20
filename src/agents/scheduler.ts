@@ -43,12 +43,13 @@ export function serial<T>(job: () => Promise<T>): Promise<T> {
 }
 
 export type Hist = { ok: boolean; failed: number; lastAtMs: number | null };
-/** Due = today's slot time has passed (within 10 h), not done, not given up (2 failures), and not retried within 30 min. */
+/** Due = today's slot time has passed (within 10 h), not done, and retry delays and failure limit allow another attempt. */
 export function isDue(e: { days: number[]; at: string }, now: { hm: string; dow: number }, h: Hist, nowMs = Date.now()): boolean {
-  if (!e.days.includes(now.dow) || now.hm < e.at || h.ok || h.failed >= 2) return false;
+  if (!e.days.includes(now.dow) || now.hm < e.at || h.ok || h.failed >= 3) return false;
   const [hh, mm] = e.at.split(':').map(Number), [nh, nm] = now.hm.split(':').map(Number);
   if (nh * 60 + nm - (hh * 60 + mm) > 600) return false;
-  return h.lastAtMs == null || nowMs - h.lastAtMs >= 30 * 60_000;
+  const wait = h.failed >= 2 ? 120 : 30;
+  return h.lastAtMs == null || nowMs - h.lastAtMs >= wait * 60_000;
 }
 
 /** The global switch ("Pause all agents"): nothing new starts, clicked jobs stay in the queue, nothing is cancelled. */
