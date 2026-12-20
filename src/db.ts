@@ -6,6 +6,11 @@ import { join } from 'node:path';
 export const DATA_DIR = process.env.WATCHDOG_DATA || join(import.meta.dirname, '..', 'data');
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS free_checks (
+  id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, host TEXT NOT NULL, url TEXT NOT NULL,
+  result_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS free_checks_host ON free_checks(host, created_at);
+
 CREATE TABLE IF NOT EXISTS sites (
   id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL DEFAULT 1, url TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'own' CHECK (kind IN ('own','competitor')),
@@ -145,7 +150,7 @@ export function openDb(file = join(DATA_DIR, 'watchdog.db')): DatabaseSync {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
   // ponytail: additive migrations by try/ALTER; adopt a migrations table when one needs data changes.
-  for (const sql of ["ALTER TABLE sites ADD COLUMN ua TEXT NOT NULL DEFAULT ''", 'ALTER TABLE findings ADD COLUMN resolved_at TEXT',
+  for (const sql of ["ALTER TABLE sites ADD COLUMN platform TEXT NOT NULL DEFAULT ''", "ALTER TABLE sites ADD COLUMN ua TEXT NOT NULL DEFAULT ''", 'ALTER TABLE findings ADD COLUMN resolved_at TEXT',
     'ALTER TABLE sites ADD COLUMN gsc_key TEXT', 'ALTER TABLE sites ADD COLUMN gsc_property TEXT',
     'ALTER TABLE agent_runs ADD COLUMN stage TEXT', 'ALTER TABLE agent_runs ADD COLUMN progress TEXT',
     "ALTER TABLE agent_queue ADD COLUMN state TEXT NOT NULL DEFAULT 'queued'", 'ALTER TABLE agent_queue ADD COLUMN last_error TEXT',

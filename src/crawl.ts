@@ -200,7 +200,7 @@ function saveHtml(sha: string | null, html: string) {
 }
 
 type Tls = { daysLeft: number; validTo: string; issuer: string } | { error: string };
-function sslCheck(host: string): Promise<Tls> {
+export function sslCheck(host: string): Promise<Tls> {
   return new Promise((resolve) => {
     const s = connect({ host, port: 443, servername: host, timeout: 10_000 }, () => {
       const c = s.getPeerCertificate();

@@ -1,3 +1,7 @@
+import { randomBytes } from 'node:crypto';
+import { checkLanding, checkResult } from './views/check.ts';
+import { normalizeInput, allowCheck, freeCheck } from './check.ts';
+import { reportPage, pickLang, PLATFORMS } from './views/report.ts';
 import { companyPage, companyPost } from './views/company.ts';
 import { speedTab, answersTab } from './check-views.ts';
 import { aiSection } from './agents/page.ts';
@@ -132,6 +136,7 @@ export function sitePage(db: DatabaseSync, site: Site, tab: string, showAll: boo
     ${cfg && capable(site, 'writer') ? h`<a class="btn" href="?tab=content#topics">Write a post</a>` : ''}
     ${cfg && capable(site, 'improver') ? h`<form method="post" action="/agents/improve-low"><input type="hidden" name="site" value="${site.id}"><input type="hidden" name="target" value="1"><button class="btn">Improve 3 posts</button></form>` : ''}
     ${cfg && capable(site, 'answers') ? h`<form method="post" action="/agents/run"><input type="hidden" name="agent" value="answers"><input type="hidden" name="site" value="${site.id}"><button class="btn">Check AI answers</button></form>` : ''}
+    ${site.kind === 'own' ? h`<a class="btn" href="/report/${site.id}">Client view</a>` : ''}
     ${site.kind === 'own' ? h`<form method="post" action="/site/${site.id}/resubmit"><button class="btn">Resubmit to Google</button></form>` : ''}</div>
     <nav class="tabs" aria-label="Site sections">${tabs.map((t) => h`<a href="?tab=${t}" class="${t === active ? 'on' : ''}" ${t === active ? raw('aria-current="page"') : ''}>${label[t]}</a>`)}</nav>
     ${workingBanner(db, site.id)}
@@ -511,6 +516,8 @@ export function agentReturnPath(referer: string, host: string): string {
   try { const ref = new URL(referer), p = ref.pathname; if (ref.host !== host || !/^https?:$/.test(ref.protocol) || !(/^\/agents(\/[a-z]+)?$/.test(p) || /^\/site\/\d+(\/page)?$/.test(p) || ['/','/sites','/approve','/company','/activity','/settings'].includes(p))) return '/sites'; ref.searchParams.delete('ok'); ref.searchParams.delete('err'); ref.searchParams.delete('msg'); return p + ref.search; } catch { return '/sites'; }
 }
 
+let runningChecks = 0;
+
 export function startServer(port = Number(process.env.PORT) || 4321, opts: { preview?: boolean } = {}) {
   const db = opts.preview ? new DatabaseSync(join(DATA_DIR, 'watchdog.db'), { readOnly: true }) : openDb();
   setPriority(19); // live trading bots share this machine
@@ -530,6 +537,30 @@ export function startServer(port = Number(process.env.PORT) || 4321, opts: { pre
         const origin = req.headers.origin;
         if ((origin && new URL(origin).host !== req.headers.host) || req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, 'Cross-site request refused');
         const form = await readForm(req);
+        if (url.pathname === '/check') {
+          const lang = pickLang(form.get('lang'), req.headers['accept-language']);
+          let target: string;
+          try { target = normalizeInput(form.get('url') ?? ''); }
+          catch { return send(res, 400, checkLanding(lang, 'bad-url')); }
+          const host = new URL(target).hostname;
+          const cached = db.prepare("SELECT token FROM free_checks WHERE host = ? AND created_at >= datetime('now', '-24 hours') ORDER BY created_at DESC, id DESC LIMIT 1").get(host) as { token: string } | undefined;
+          if (cached) return redirect(res, `/check/${cached.token}?lang=${lang}`);
+          const ip = typeof req.headers['cf-connecting-ip'] === 'string' ? req.headers['cf-connecting-ip'] : req.socket.remoteAddress ?? '';
+          if (!allowCheck(ip)) return send(res, 429, checkLanding(lang, 'limit'));
+          if (runningChecks > 2) return send(res, 503, checkLanding(lang, 'busy'));
+          runningChecks++;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const task = freeCheck(target).finally(() => { runningChecks--; });
+          try {
+            const result = await Promise.race([task, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 45_000); })]);
+            const token = randomBytes(16).toString('hex');
+            db.prepare('INSERT INTO free_checks (token, host, url, result_json) VALUES (?, ?, ?, ?)').run(token, host, target, JSON.stringify(result));
+            return redirect(res, `/check/${token}?lang=${lang}`);
+          } catch (e) {
+            const code = (e as Error).message;
+            return send(res, code === 'private-host' || code === 'bad-url' ? 400 : 502, checkLanding(lang, code));
+          } finally { if (timer) clearTimeout(timer); }
+        }
         if (url.pathname.startsWith('/agents/')) {
           // Post/redirect/get: the page then refreshes safely while an agent works, and a reload never re-submits the click.
           const back = agentReturnPath(req.headers.referer ?? '', req.headers.host ?? '');
@@ -542,6 +573,21 @@ export function startServer(port = Number(process.env.PORT) || 4321, opts: { pre
           if (!r.ok) return send(res, 400, overviewPage(db, { error: r.error }));
           startRun(db, db.prepare('SELECT * FROM sites WHERE id = ?').get(r.id) as Site);
           return redirect(res, `/site/${r.id}`);
+        }
+        const reportPost = url.pathname.match(/^\/report\/(\d+)\/(platform|recheck)$/);
+        if (reportPost) {
+          const reportSite = db.prepare('SELECT * FROM sites WHERE id = ?').get(Number(reportPost[1])) as Site | undefined;
+          if (!reportSite || reportSite.kind !== 'own') return notFound(res);
+          const lang = pickLang(form.get('lang'), req.headers['accept-language']);
+          const back = `/report/${reportSite.id}?lang=${lang}`;
+          if (reportPost[2] === 'platform') {
+            const platform = form.get('platform') ?? '';
+            if (!Object.hasOwn(PLATFORMS, platform)) return redirect(res, `${back}&err=${encodeURIComponent(lang === 'es' ? 'Elige una opción.' : 'Choose an option.')}`);
+            db.prepare('UPDATE sites SET platform = ? WHERE id = ?').run(platform, reportSite.id);
+            return redirect(res, `${back}&ok=${encodeURIComponent(lang === 'es' ? 'Guardado.' : 'Saved.')}`);
+          }
+          startRun(db, reportSite);
+          return redirect(res, `${back}&ok=${encodeURIComponent(lang === 'es' ? 'Revisando tu página. Tarda unos minutos.' : 'Checking your site. It takes a few minutes.')}`);
         }
         if (!site) return notFound(res);
         const rule = form.get('rule') ?? '';
@@ -562,10 +608,18 @@ export function startServer(port = Number(process.env.PORT) || 4321, opts: { pre
         return redirect(res, agentReturnPath(req.headers.referer ?? '', req.headers.host ?? ''));
       }
       if (req.method !== 'GET') return notFound(res);
+      if (url.pathname === '/check') return send(res, 200, checkLanding(pickLang(url.searchParams.get('lang'), req.headers['accept-language'])));
+      const checkMatch = url.pathname.match(/^\/check\/([a-f0-9]{32})$/);
+      if (checkMatch) {
+        const row = db.prepare('SELECT token, host, url, result_json, created_at FROM free_checks WHERE token = ?').get(checkMatch[1]) as { token: string; host: string; url: string; result_json: string; created_at: string } | undefined;
+        return row ? send(res, 200, checkResult(row, pickLang(url.searchParams.get('lang'), req.headers['accept-language']))) : notFound(res);
+      }
       if (url.pathname === '/manifest.webmanifest') return res.writeHead(200, { 'content-type': 'application/manifest+json' }).end(JSON.stringify({ name: 'SEO Watchdog', short_name: 'Watchdog', display: 'standalone', start_url: '/', theme_color: '#151b2b', background_color: '#151b2b', icons: [192,512].map(n => ({ src: `/assets/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) }));
       const assets: Record<string, URL> = { '/assets/icon-192.png': new URL('../assets/icon-192.png', import.meta.url), '/assets/icon-512.png': new URL('../assets/icon-512.png', import.meta.url), '/assets/apple-touch-icon.png': new URL('../assets/apple-touch-icon.png', import.meta.url) };
       if (assets[url.pathname]) return res.writeHead(200, { 'content-type': 'image/png' }).end(readFileSync(assets[url.pathname]));
       const flash = { ok: url.searchParams.get('ok') ?? undefined, error: url.searchParams.get('err') ?? undefined };
+      const reportMatch = url.pathname.match(/^\/report\/(\d+)$/);
+      if (reportMatch) { const page = reportPage(db, Number(reportMatch[1]), pickLang(url.searchParams.get('lang'), req.headers['accept-language']), flash); return page ? send(res, 200, page) : notFound(res); }
       if (url.pathname === '/') return send(res, 200, todayPage(db, flash));
       if (url.pathname === '/sites') return send(res, 200, overviewPage(db, flash));
       if (url.pathname === '/approve') return send(res, 200, approvePage(db, flash));
