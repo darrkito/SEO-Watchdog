@@ -18,7 +18,7 @@ import { sellingPages } from './selling.ts';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const when = (a: string) => { const e = SCHEDULE.find((s) => s.agent === a)!; return `${e.days.length === 7 ? 'daily' : e.days.map((d) => DAYS[d]).join(' + ')} ${e.at} (Mexico City)`; };
-const LABEL: Record<string, string> = { speed: 'Page speed check', answers: 'AI answer check', index: 'Google index check', ai: 'AI traffic (Clarity)', improver: 'Post improver', crawl: 'Site check', collect: 'Data collector (Search Console + Bing)', analyst: 'Analyst', fixer: 'Fixer', researcher: 'Topic researcher', writer: 'Writer (Mon + Wed posts)' };
+const LABEL: Record<string, string> = { speed: 'Page speed check', answers: 'AI answer check', index: 'Google index check', ai: 'AI traffic (Clarity)', improver: 'Post improver', crawl: 'Site check', collect: 'Data collector (Search Console + Bing)', analyst: 'Analyst', fixer: 'Fixer', researcher: 'Topic researcher', writer: 'Writer (Mon + Wed posts)', board: 'Director weekly report', authority: 'Authority (real mentions)', explorer: 'R&D explorer (playbook)' };
 const SEG: Record<Segment, string> = { event: 'Event (target)', planner: 'Planners (target)', 'corporate-event': 'Company event (target)', bulk: 'Bulk / industrial', labels: 'Labels & stickers', other: '-' };
 const blogSection = (db: DatabaseSync, s: Site, all: boolean, short: string): Html => {
   const rows = blogScores(db, s), done = measuring(db, s.id);
