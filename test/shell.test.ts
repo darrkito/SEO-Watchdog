@@ -15,6 +15,20 @@ test('layout only polls when requested and redirects stay on this app', () => {
   assert.equal(agentReturnPath('http://localhost:4321/site/4?tab=issues', 'localhost:4321'), '/site/4?tab=issues');
 });
 
+test('operator shell uses report card styling without client selector leaks', () => {
+  const operator = layout('Test', h`hello`);
+  const client = layout('Test', h`hello`, { client: true });
+  assert.match(operator, /class="brand-pill"/);
+  assert.match(client, /<body class="client">/);
+  const style = operator.match(/<style>([\s\S]*?)<\/style>/)![1];
+  assert.match(style, /:root\{[^}]*--page:#f7f2e7(?:;|})/);
+  const shell = style.slice(style.indexOf(':root{--header-height:'));
+  for (const match of shell.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+    const selector = match[1].trim();
+    if (selector.includes('.client')) for (const part of selector.split(',')) assert.ok(part.trim().startsWith('body.client'), selector);
+  }
+});
+
 test('preview serves routes and assets while refusing actions', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'watchdog-preview-'));
   const setup = spawn(process.execPath, ['--input-type=module', '-e', `const {openDb}=await import('./src/db.ts');const db=openDb();db.exec("INSERT INTO sites (id,url) VALUES (1,'https://luvory.com.mx'),(2,'https://example.com')");db.close()`], { env: { ...process.env, WATCHDOG_DATA: dir }, stdio: 'ignore' });
